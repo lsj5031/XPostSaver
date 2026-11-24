@@ -2458,7 +2458,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
 
     #${UI.panelId} > :is(button:not(.xps-drag-handle), select) {
       border: 1px solid rgba(255, 255, 255, 0.18);
-      background: rgba(0, 0, 0, 0.55);
+      background-color: rgba(0, 0, 0, 0.55);
       color: #fff;
       box-sizing: border-box;
       padding: 8px 12px;
@@ -2475,13 +2475,29 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     }
 
     #${UI.panelId} > select {
+      appearance: none;
       color-scheme: dark;
       font-family: inherit;
-      padding-inline: 6px;
+      padding-left: 12px;
+      padding-right: 28px;
+      background-image:
+        linear-gradient(45deg, transparent 39%, currentColor 39% 61%, transparent 61%),
+        linear-gradient(-45deg, transparent 39%, currentColor 39% 61%, transparent 61%);
+      background-position: right 15px center, right 10px center;
+      background-size: 5px 5px;
+      background-repeat: no-repeat;
     }
 
     #${UI.panelId} > :is(button:not(.xps-drag-handle), select):hover {
-      background: rgba(255, 255, 255, 0.08);
+      background-color: rgba(255, 255, 255, 0.08);
+    }
+
+    @media (forced-colors: active) {
+      #${UI.panelId} > select {
+        appearance: auto;
+        background-image: none;
+        padding-inline: 6px;
+      }
     }
 
     #${UI.panelId} > .xps-drag-handle {
