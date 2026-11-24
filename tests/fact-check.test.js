@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildFactCheckPrompt, copyFactCheckPrompt, createFactChecker, DEFAULT_FACT_CHECK_TEMPLATE, FACT_CHECK_TEMPLATE_KEY } from '../src/fact-check.js';
+import { buildFactCheckPrompt, CHINESE_ANSWER_REMINDER, CHINESE_ANSWER_RULE, copyFactCheckPrompt, createFactChecker, DEFAULT_FACT_CHECK_TEMPLATE, FACT_CHECK_TEMPLATE_KEY } from '../src/fact-check.js';
 
 const post = { url: 'https://x.com/person/status/123', text: 'Claim {quoted} $&', quoted: { url: 'https://x.com/source/status/456', author: 'Source', handle: '@source', text: 'Quoted evidence' } };
 const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
@@ -48,6 +48,15 @@ describe('fact-check prompt', () => {
     expect(prompt).toContain(post.url);
     expect(prompt).toContain(post.quoted.text);
     expect(buildFactCheckPrompt({ url: post.url, text: '' }, '')).toContain('未提取到正文');
+  });
+  it('always requires a Chinese answer, even with a custom template that omits it', () => {
+    const prompt = buildFactCheckPrompt(post, 'Check {text}');
+    expect(prompt.startsWith(CHINESE_ANSWER_RULE)).toBe(true);
+    expect(prompt.endsWith(CHINESE_ANSWER_REMINDER)).toBe(true);
+    // The reminder follows the untrusted post text, whose language would
+    // otherwise pull the answer towards English.
+    expect(prompt.indexOf(post.text)).toBeLessThan(prompt.indexOf(CHINESE_ANSWER_REMINDER));
+    expect(buildFactCheckPrompt(post)).toContain('请用简体中文核查');
   });
 });
 
