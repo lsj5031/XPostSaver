@@ -139,6 +139,14 @@ button.xps-save-btn.xps-saved:hover {
   background: rgba(0, 186, 124, 0.12);
 }
 
+/* Masonry cards share their footer with X's action row. The added pills
+   squeeze the native icons and counts, so the feed keeps only X's controls;
+   the pills return on post pages, and the hidden buttons still serve v/c. */
+.xps-masonry-container button.xps-save-btn,
+.xps-masonry-container button.xps-fact-btn {
+  display: none;
+}
+
 .xps-fact-dialog {
   position: fixed;
   inset: 0;

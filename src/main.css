@@ -62,14 +62,12 @@ button.xps-save-btn.xps-saved:hover {
   background: rgba(0, 186, 124, 0.12);
 }
 
-/* Masonry columns are as narrow as 332 px; the compact pair leaves room for
-   X's own action icons instead of pushing the last pill past the card edge. */
-.xps-masonry-container.xps-narrow-cards button.xps-save-btn,
-.xps-masonry-container.xps-narrow-cards button.xps-fact-btn {
-  height: 26px;
-  padding: 0 7px;
-  margin-left: 5px;
-  font-size: 11px;
+/* Masonry cards share their footer with X's action row. The added pills
+   squeeze the native icons and counts, so the feed keeps only X's controls;
+   the pills return on post pages, and the hidden buttons still serve v/c. */
+.xps-masonry-container button.xps-save-btn,
+.xps-masonry-container button.xps-fact-btn {
+  display: none;
 }
 
 .xps-fact-dialog {

@@ -34,11 +34,12 @@ async function measure(page, expected, name, screenshot = false) {
     const timeline = document.querySelector('.timeline');
     const cards = [...timeline.children].map((card) => ({ id:Number(card.dataset.id), ...rect(card) }));
     const pill = document.querySelector('button.xps-save-btn');
+    const fact = document.querySelector('button.xps-fact-btn');
     return { viewport:innerWidth, scrollY, feed:rect(timeline), panel:rect(panel), panelClient:panel.clientWidth,
       panelScroll:panel.scrollWidth, choice:panel.querySelector('select').value,
       columns:[...new Set(cards.map(({ x }) => x))].sort((a, b) => a - b),
-      narrow:document.querySelector('.xps-masonry-container')?.classList.contains('xps-narrow-cards') ?? false,
-      pillFont:pill ? getComputedStyle(pill).fontSize : null,
+      pill:pill ? getComputedStyle(pill).display : null,
+      fact:fact ? getComputedStyle(fact).display : null,
       cards, nativeSlice:window.fixture?.slice, refreshes:window.fixture?.refreshes };
   });
   assert.equal(result.columns.length, expected || 1, `${name}: rendered columns`);
@@ -55,12 +56,9 @@ async function measure(page, expected, name, screenshot = false) {
     assert.ok(result.cards.length <= 120, `${name}: mounted list is bounded`);
     assert.equal(result.cards[0].id, result.nativeSlice.start + 1, `${name}: mounted window follows native demand`);
   }
-  if (expected && result.cards.length) {
-    // Compact Save/核查 pills must follow the column width, not the viewport.
-    const width = result.cards[0].width;
-    if (Math.abs(width - 360) > 2) assert.equal(result.narrow, width < 360, `${name}: compact pills match the column width`);
-    if (result.pillFont) assert.equal(result.pillFont, result.narrow ? '11px' : '12px', `${name}: pill font follows the column width`);
-  }
+  // Masonry leaves X's action row alone; the same controls return natively.
+  if (result.pill) assert.equal(result.pill === 'none', !!expected, `${name}: Save follows the masonry layout`);
+  if (result.fact) assert.equal(result.fact === 'none', !!expected, `${name}: 核查 follows the masonry layout`);
   results.push({ name, ...result, cards:result.cards.length });
   if (screenshot) await page.screenshot({ path:`${output}/${name}.png` });
   return result;
@@ -147,7 +145,7 @@ try {
       assert.equal(await columns.count(), 0, 'collapsed control is excluded from the accessibility tree');
       await expand.press('Enter');
       assert.equal(await columns.inputValue(), 'Auto');
-      await page.locator('.xps-save-btn').first().waitFor();
+      await page.locator('.xps-save-btn').first().waitFor({ state:'attached' });
       await page.evaluate(() => document.fonts.ready);
       const auto = await measure(page, 4, `${prefix}-auto`, true);
       // Reverse Tab from Collapse reaches the adjacent native select.

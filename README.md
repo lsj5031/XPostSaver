@@ -40,8 +40,9 @@ pages, windows under 700 px, and unsupported feeds keep X’s native layout
 even if the setting is On. If a timeline misbehaves, switch Masonry off.
 The browser fixtures model X offline, not a live account or every
 browser/userscript-manager combination. X UI changes can affect compatibility.
-In columns narrower than 360 px, **Save** and **核查** use a compact size so
-they fit X’s action row without clipping.
+In masonry, X’s action row keeps only its own controls; **Save** and **核查**
+appear when a post is opened, and the `v` / `c` shortcuts still work on a
+focused card.
 See the [third-party notices](THIRD_PARTY_NOTICES.md) for masonry attribution.
 
 ## Keyboard shortcuts

@@ -9,8 +9,9 @@
 - Keep masonry shortcut labels on the card’s left edge near its visible top,
   below the avatar and away from media and player controls, instead of dropping
   them into the middle of a card or onto an avatar.
-- Use a compact **Save** / **核查** pill in masonry columns narrower than 360 px
-  so the pair fits X’s action row.
+- Keep X’s action row to its own controls in masonry, where the added **Save**
+  and **核查** pills crowded the icons and counts. The pills appear on post
+  pages, and the `v` / `c` shortcuts still work on a focused card.
 - Open the native navigation beside the masonry feed from 700 px wide and
   repack the columns when it opens or closes, instead of covering the posts.
 - Paint the column selector’s chevron in CSS with a reserved gutter, so
