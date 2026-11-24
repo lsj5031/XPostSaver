@@ -2461,7 +2461,6 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       background-color: rgba(0, 0, 0, 0.55);
       color: #fff;
       box-sizing: border-box;
-      padding: 8px 12px;
       border-radius: 999px;
       cursor: pointer;
       font-size: 12px;
@@ -2474,11 +2473,17 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       appearance: none;
     }
 
+    /* Keep the shared padding on a selector with the same specificity as the
+       select rule, so the caret gutter below can override it. */
+    #${UI.panelId} > button:not(.xps-drag-handle),
+    #${UI.panelId} > select {
+      padding: 8px 12px;
+    }
+
     #${UI.panelId} > select {
       appearance: none;
       color-scheme: dark;
       font-family: inherit;
-      padding-left: 12px;
       padding-right: 28px;
       background-image:
         linear-gradient(45deg, transparent 39%, currentColor 39% 61%, transparent 61%),

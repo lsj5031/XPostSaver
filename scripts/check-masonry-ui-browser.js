@@ -215,10 +215,14 @@ try {
     await select.hover();
     const screenshot = await page.screenshot({ path: `${output}/toolbar-${width}.png`, scale: 'css' });
     const caret = results[width].caret = await caretBounds(select, screenshot);
+    const gutter = results[width].caretGutter = await select.evaluate((node) => parseFloat(getComputedStyle(node).paddingRight));
     if (!baseline) {
       assert.ok(caret && caret.width >= 8 && caret.width <= 12 && caret.height >= 3 && caret.height <= 7 &&
         Math.abs(caret.centerError) <= 1,
         `painted caret is centered on hover: ${JSON.stringify(caret)}`);
+      // The shared toolbar rule must not shrink the select's reserved gutter,
+      // or the painted chevron sits on top of "Cols: Auto".
+      assert.ok(gutter >= 28, `select keeps a caret gutter: ${gutter}px`);
       await select.selectOption('2');
       assert.equal(await select.inputValue(), '2');
       await select.selectOption('Auto');
