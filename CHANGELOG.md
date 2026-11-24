@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.6.5
+
+- Always require a Simplified Chinese answer for **核查**, even with a custom
+  prompt template: the script adds the rule before the template and repeats it
+  after the post text, where the source language would otherwise pull Grok to
+  English.
+- Keep masonry shortcut labels on the card’s left edge near its visible top,
+  below the avatar and away from media and player controls, instead of dropping
+  them into the middle of a card or onto an avatar.
+- Use a compact **Save** / **核查** pill in masonry columns narrower than 360 px
+  so the pair fits X’s action row.
+- Open the native navigation beside the masonry feed from 700 px wide and
+  repack the columns when it opens or closes, instead of covering the posts.
+- Paint the column selector’s chevron in CSS with a reserved gutter, so
+  **Cols: Auto** no longer runs underneath it.
+
 ## 0.6.4
 
 - Choose Auto or a maximum of 1–6 masonry columns in the expanded panel. The

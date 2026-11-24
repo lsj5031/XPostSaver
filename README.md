@@ -3,7 +3,7 @@
 Save X posts in your browser, export them as JSONL or a list of URLs, and browse
 supported timelines in a responsive masonry layout.
 
-**[Install X Post Saver 0.6.4](https://raw.githubusercontent.com/lsj5031/XPostSaver/master/x-post-saver-enhanced.user.js)** · [Changelog](CHANGELOG.md)
+**[Install X Post Saver 0.6.5](https://raw.githubusercontent.com/lsj5031/XPostSaver/master/x-post-saver-enhanced.user.js)** · [Changelog](CHANGELOG.md)
 
 ## Quick start
 
@@ -34,12 +34,14 @@ column count from the available feed width. Choose a maximum of **1–6** to cap
 it: a narrower feed can still use fewer columns, and **1** caps it at one.
 Both settings apply without reloading and are remembered independently.
 
-With masonry active in landscape windows at least 1,000 px wide, the feed
-uses the available width and **☰** opens X’s navigation drawer. Post detail
+With masonry active in landscape windows at least 700 px wide, **☰** opens
+X’s navigation next to the feed. Closing it gives the feed the full width. Post detail
 pages, windows under 700 px, and unsupported feeds keep X’s native layout
 even if the setting is On. If a timeline misbehaves, switch Masonry off.
 The browser fixtures model X offline, not a live account or every
 browser/userscript-manager combination. X UI changes can affect compatibility.
+In columns narrower than 360 px, **Save** and **核查** use a compact size so
+they fit X’s action row without clipping.
 See the [third-party notices](THIRD_PARTY_NOTICES.md) for masonry attribution.
 
 ## Keyboard shortcuts
@@ -66,7 +68,10 @@ to **automatically send** a prompt to Grok in Auto mode through X’s own UI.
 This is opt-in per post and requires a signed-in X account with Grok access.
 The prompt includes the post URL, currently loaded text, and one level of
 quoted context. Use **核查设置** in the panel to edit the default Chinese
-prompt template.
+prompt template. The answer language is fixed by the script: it wraps the
+prompt with a Simplified Chinese rule and repeats that rule after the post
+text, so **核查** answers in Chinese even when the post is in another language
+and Grok’s own button would reply in English.
 
 If handoff stops before sending, use **复制提示词** to copy the prompt. The
 script won’t replace or send an existing draft. If the send outcome is
@@ -131,6 +136,7 @@ export XPS_CHROMIUM="/absolute/path/to/chromium"
 node scripts/check-panel-browser.js
 node scripts/check-navigation-browser.js
 node scripts/check-masonry-columns-browser.js
+node scripts/check-masonry-ui-browser.js
 node scripts/check-standalone-masonry-browser.js
 node scripts/check-masonry-activation-browser.js
 node scripts/check-masonry-geometry-browser.js
@@ -138,6 +144,10 @@ node scripts/check-masonry-scroll-browser.js
 node scripts/check-masonry-browser.js
 node scripts/check-masonry-quotes-browser.js --standalone
 ```
+
+The masonry UI fixture also supports `XPS_BROWSER=webkit` with a local
+Playwright WebKit installation. Run `node scripts/check-masonry-ui-browser.js --seam`
+to capture the virtual-window seam separately.
 
 ## License
 
