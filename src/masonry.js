@@ -269,6 +269,7 @@ export function initMasonry({ read, write, permalink }) {
     }
     if (active) {
       active.classList.remove('xps-masonry-container');
+      active.classList.remove('xps-narrow-cards');
       active.style.removeProperty('--xps-feed-height');
       for (const child of active.children) clearChild(child);
     }
@@ -585,6 +586,10 @@ export function initMasonry({ read, write, permalink }) {
       container.classList.add('xps-masonry-container');
       document.dispatchEvent(new Event('xps-masonry-change'));
     }
+    // Two action-row pills need slightly less room in a narrow column, where
+    // X's own action icons already fill the row.
+    const narrow = cardWidth < 360;
+    if (container.classList.contains('xps-narrow-cards') !== narrow) container.classList.toggle('xps-narrow-cards', narrow);
     const provisional = renderer.update(items, width, columns);
     const mounted = new Map(cells.map((cell) => [cell.item?.key, cell.child]));
     // A disconnected cold window starts a new packed run. Refining its
@@ -688,6 +693,12 @@ export function initMasonry({ read, write, permalink }) {
       n instanceof Element && !n.closest('#xps-masonry-keys, #xps-panel, .xps-save-btn, .xps-fact-btn') &&
       !n.matches('.xps-nav-toggle, #xps-masonry-keys')))) wake();
   }).observe(document.body, { subtree: true, childList: true, attributes:true, attributeFilter:['href'] });
+  document.addEventListener('xps-navigation-change', () => {
+    if (!active || active.clientWidth === containerWidth) return;
+    window.clearTimeout(timer);
+    layoutDirty = true;
+    apply();
+  });
   window.addEventListener('resize', () => { viewportDirty = true; wake(); });
   window.addEventListener('scroll', () => {
     viewportDirty = true;

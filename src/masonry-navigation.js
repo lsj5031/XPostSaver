@@ -5,7 +5,7 @@ export function initMasonryNavigation() {
   if (typeof window.matchMedia !== 'function') return;
   const style = document.createElement('style');
   document.head.append(style);
-  const media = window.matchMedia('(min-width: 1000px) and (orientation: landscape)');
+  const media = window.matchMedia('(min-width: 700px) and (orientation: landscape)');
   let header = /** @type {HTMLElement | null} */ (null);
   let source = /** @type {Element | null} */ (null);
   let surface = /** @type {HTMLElement | null} */ (null);
@@ -51,13 +51,8 @@ export function initMasonryNavigation() {
     }
     for (const node of [header, surface]) {
       if (!node) continue;
-      if (expanded) {
-        releaseAttribute(node, 'inert');
-        releaseAttribute(node, 'aria-hidden');
-      } else {
-        ownAttribute(node, 'inert', '');
-        ownAttribute(node, 'aria-hidden', 'true');
-      }
+      ownAttribute(node, 'inert', expanded ? null : '');
+      ownAttribute(node, 'aria-hidden', expanded ? null : 'true');
     }
     toggle?.setAttribute('aria-expanded', String(expanded));
     toggle?.setAttribute('aria-label', expanded ? 'Close navigation' : 'Open navigation');

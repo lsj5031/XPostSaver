@@ -33,9 +33,12 @@ async function measure(page, expected, name, screenshot = false) {
     const panel = document.querySelector('#xps-panel');
     const timeline = document.querySelector('.timeline');
     const cards = [...timeline.children].map((card) => ({ id:Number(card.dataset.id), ...rect(card) }));
+    const pill = document.querySelector('button.xps-save-btn');
     return { viewport:innerWidth, scrollY, feed:rect(timeline), panel:rect(panel), panelClient:panel.clientWidth,
       panelScroll:panel.scrollWidth, choice:panel.querySelector('select').value,
       columns:[...new Set(cards.map(({ x }) => x))].sort((a, b) => a - b),
+      narrow:document.querySelector('.xps-masonry-container')?.classList.contains('xps-narrow-cards') ?? false,
+      pillFont:pill ? getComputedStyle(pill).fontSize : null,
       cards, nativeSlice:window.fixture?.slice, refreshes:window.fixture?.refreshes };
   });
   assert.equal(result.columns.length, expected || 1, `${name}: rendered columns`);
@@ -51,6 +54,12 @@ async function measure(page, expected, name, screenshot = false) {
   if (result.nativeSlice) {
     assert.ok(result.cards.length <= 120, `${name}: mounted list is bounded`);
     assert.equal(result.cards[0].id, result.nativeSlice.start + 1, `${name}: mounted window follows native demand`);
+  }
+  if (expected && result.cards.length) {
+    // Compact Save/核查 pills must follow the column width, not the viewport.
+    const width = result.cards[0].width;
+    if (Math.abs(width - 360) > 2) assert.equal(result.narrow, width < 360, `${name}: compact pills match the column width`);
+    if (result.pillFont) assert.equal(result.pillFont, result.narrow ? '11px' : '12px', `${name}: pill font follows the column width`);
   }
   results.push({ name, ...result, cards:result.cards.length });
   if (screenshot) await page.screenshot({ path:`${output}/${name}.png` });

@@ -1,14 +1,20 @@
 /* Specificity beats upstream's !important declarations in either load order. */
 html.xps-masonry-nav [data-testid="sidebarColumn"] { display: none !important; }
 html.xps-masonry-nav header[role="banner"].xps-nav-header {
-  flex: 0 0 0px !important;
-  width: 0 !important;
-  min-width: 0 !important;
-  max-width: 0 !important;
+  flex: 0 0 280px !important;
+  width: 280px !important;
+  min-width: 280px !important;
+  max-width: 280px !important;
   margin: 0 !important;
   padding: 0 !important;
   position: relative;
   z-index: 4;
+}
+html.xps-masonry-nav header[role="banner"].xps-nav-open,
+html.xps-masonry-nav .xps-nav-open > .xps-nav-surface {
+  display: flex !important;
+  flex-direction: column !important;
+  visibility: visible !important;
 }
 html.xps-masonry-nav .xps-feed-width {
   width: 100% !important;
@@ -22,15 +28,21 @@ html.xps-masonry-nav main[role="main"],
 html.xps-masonry-nav [data-testid="primaryColumn"] {
   flex: 1 1 0% !important;
 }
-.xps-nav-header .xps-nav-width,
-.xps-nav-header .xps-nav-surface {
-  width: 280px !important;
+.xps-nav-header .xps-nav-width {
+  width: 100% !important;
   min-width: 0 !important;
-  max-width: 280px !important;
+  max-width: 100% !important;
   box-sizing: border-box !important;
   align-items: stretch !important;
 }
+.xps-nav-header :is([data-testid="SideNav_NewTweet_Button"], [data-testid="SideNav_AccountSwitcher_Button"]) {
+  box-sizing: border-box !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+}
 .xps-nav-header .xps-nav-width:not(.xps-nav-surface) {
+  flex-basis: auto !important;
+  flex-shrink: 0 !important;
   position: static !important;
   height: auto !important;
   min-height: 0 !important;
@@ -41,6 +53,10 @@ html.xps-masonry-nav [data-testid="primaryColumn"] {
 .xps-nav-header .xps-nav-surface {
   position: fixed !important;
   inset: 0 auto 0 0 !important;
+  width: 280px !important;
+  min-width: 0 !important;
+  max-width: 280px !important;
+  box-sizing: border-box !important;
   height: 100dvh !important;
   padding-top: 56px !important;
   overflow-y: auto !important;
@@ -50,7 +66,7 @@ html.xps-masonry-nav [data-testid="primaryColumn"] {
   scrollbar-width: thin;
   box-shadow: 4px 0 20px #0003;
 }
-.xps-nav-header:not(.xps-nav-open) {
+html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
   display: none !important;
 }
 .xps-nav-header.xps-nav-open .xps-nav-label { display: revert !important; }

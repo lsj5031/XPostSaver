@@ -195,7 +195,7 @@ try {
       assert.equal(await page.getByRole('link', { name:'Home', exact:true }).evaluate((e) => e === document.activeElement), true);
       const expanded = await measure(page, `${prefix}-03-drawer`, true);
       assert.equal(expanded.surface.width, 280);
-      assert.deepEqual(expanded.feed, after.feed);
+      assert.deepEqual(expanded.feed, { x:280, width:after.feed.width - 280, right:after.feed.right });
       assert.equal(await page.locator('.badge').isVisible(), true);
       for (const name of ['Home','Profile','Post']) await page.getByRole('link', { name, exact:true }).click();
       for (const name of ['More','Account menu']) {
@@ -258,12 +258,12 @@ try {
       await page.setViewportSize({ width:1440, height:1600 });
       assert.equal(await toggle.count(), 0);
       await page.setViewportSize({ width:999, height:700 });
-      assert.equal(await toggle.count(), 0);
-      await page.setViewportSize({ width:1000, height:700 });
       await closed(page);
       await toggle.click();
       assert.equal(await page.locator('nav .native-label').first().isVisible(), true);
       await page.keyboard.press('Escape');
+      await page.setViewportSize({ width:699, height:500 });
+      await toggle.waitFor({ state:'detached' });
       await page.setViewportSize({ width:1440, height:900 });
       await toggle.click();
       // Replace with pristine native DOM, not a clone of owned attributes.
