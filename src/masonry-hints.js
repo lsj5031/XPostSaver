@@ -74,9 +74,23 @@ export function initMasonryHints({ eligible, openBackground }) {
       document.querySelector('.xps-nav-open,.xopt-status-detail') ||
       [...document.querySelectorAll(MODAL)].some((el) => el.checkVisibility({ visibilityProperty:true }));
   }
-  function exposed(card, x, y) {
-    const hit = document.elementFromPoint(x, y);
-    return hit && hit.closest(POST) === card && !hit.closest('div[role="link"],[data-testid="embeddedTweet"]') && eligible(hit);
+  function hit(card, x, y) {
+    const element = document.elementFromPoint(x, y);
+    return element && element.closest(POST) === card &&
+      !element.closest('div[role="link"],[data-testid="embeddedTweet"]') && eligible(element) ? element : null;
+  }
+  function exposed(card, x, y) { return hit(card, x, y) !== null; }
+  // Lower is better: an empty layout cell keeps the label off the post content.
+  function obstruction(element) {
+    if (element.closest('img,picture,video,audio,canvas,[data-testid="videoPlayer"],[data-testid="audioPlayer"],[data-testid^="UserAvatar-Container"],[data-testid^="Tweet-User-Avatar"]')) return 3;
+    if (element.closest('button,[role="button"],a,time')) return 2;
+    for (const node of element.childNodes) if (node.nodeType === 3 && node.textContent.trim()) return 1;
+    return 0;
+  }
+  function candidate(cell, card, url, x, y) {
+    const hits = [hit(card, x + 14, y + 14), hit(card, x + 1, y + 1), hit(card, x + 27, y + 27)];
+    if (!hits.every(Boolean)) return null;
+    return { card, cell, url, x, y, cost: Math.max(...hits.map(obstruction)) };
   }
   function locate(cell, card, url) {
     if (!url || card.parentElement?.closest(POST) || !eligible(card) ||
@@ -86,8 +100,21 @@ export function initMasonryHints({ eligible, openBackground }) {
     const l = Math.max(0,r.left), t = Math.max(0,r.top), b = Math.min(innerHeight,r.bottom), end = Math.min(innerWidth,r.right);
     if (end-l < 36 || b-t < 36) return;
     if (Number(getComputedStyle(cell).opacity) < .1) return;
-    for (const y of [t+4,(t+b-28)/2,b-32]) for (const x of [l+4,end-32]) {
-      if (exposed(card,x+14,y+14) && exposed(card,x+1,y+1) && exposed(card,x+27,y+27)) return { card, cell, url, x, y };
+    // Labels stay on the card's left edge near its visible top. X's sticky
+    // header can hide the first rows of a scrolled card, so the edge is probed
+    // downward before the middle and bottom; that keeps the key column steady.
+    const ys = [t+4,t+36,t+68,(t+b-28)/2,b-32].filter((y) => y+28 <= b);
+    for (const x of [l+4,end-32]) {
+      let best = null;
+      for (const y of ys) {
+        const entry = candidate(cell, card, url, x, y);
+        if (!entry || (best && entry.cost >= best.cost)) continue;
+        best = entry;
+        // An empty cell is ideal; text at the card's top is good enough and
+        // keeps the per-frame hit test short on text-only cards.
+        if (entry.cost <= 1) break;
+      }
+      if (best) return { card: best.card, cell: best.cell, url: best.url, x: best.x, y: best.y };
     }
   }
   function remove(card) { assigned.get(card).badge.remove(); assigned.delete(card); }
