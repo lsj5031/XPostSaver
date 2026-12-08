@@ -78,6 +78,20 @@ describe('layout journal', () => {
       i === 4 ? { ...p, top: 600 } : p) };
     expect(detectGaps(holed, 24, 652)).toEqual([
       { column: 1, top: 302, height: 298, left: 332, width: 320 }]);
+    // A height-0 band levels nothing, so it does not reset baselines: a
+    // hole after it measures from the column's own bottom (100), not the
+    // band's top (262).
+    const zeroBand = {
+      positions: [
+        { top: 0, left: 0, width: 320 }, { top: 0, left: 332, width: 320 },
+        { top: 262, left: 0, width: 652 },
+        { top: 400, left: 0, width: 320 },
+      ],
+      heights: [100, 250, 0, 90],
+      columns: [0, 1, undefined, 0],
+    };
+    expect(detectGaps(zeroBand, 24, 652)).toEqual([
+      { column: 0, top: 100, height: 300, left: 0, width: 320 }]);
   });
 
   it('keeps promoted cards and barrier rows apart', () => {

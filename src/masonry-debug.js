@@ -144,8 +144,13 @@ export function detectGaps(layout, threshold = GAP_THRESHOLD, containerWidth) {
   layout.positions.forEach((position, index) => {
     const height = layout.heights[index] ?? 0;
     if (multiColumn && position.left === 0 && position.width >= feedWidth) {
-      resetBottom = position.top + height;
-      for (const left of bottoms.keys()) bottoms.set(left, resetBottom);
+      // A height-0 band levels nothing in the layout (see masonryPositions),
+      // so it must not reset baselines here either; skip it like an
+      // invisible row and let later holes measure from their own column.
+      if (height > 0) {
+        resetBottom = position.top + height;
+        for (const left of bottoms.keys()) bottoms.set(left, resetBottom);
+      }
       return;
     }
     const bottom = bottoms.get(position.left) ?? resetBottom;

@@ -83,10 +83,13 @@ export function masonryPositions(heights, columns, width, gap = 12, fullRows = n
     if (boundaries.has(index)) bottoms.fill(Math.max(...bottoms));
     if (fullRows.has(index)) {
       const top = Math.max(...bottoms);
-      // The band keeps every column already placed above it and only moves the
-      // rows below. A zero-height band reserves nothing, but later rows must
-      // still start at its edge instead of above it, which would reorder them.
-      bottoms.fill(height > 0 ? top + height + gap : top);
+      // A band with height levels every column below it. A zero-height band
+      // (e.g. X's invisible impression placeholders, present on every real
+      // timeline) reserves nothing and must not level either: filling to
+      // `top` here left a visible blank above the next card in every
+      // shorter column. Rows after it pack at their own column bottoms;
+      // the band paints nothing, so nothing can overlap it.
+      if (height) bottoms.fill(top + height + gap);
       return { top, left: 0, width };
     }
     const column = Number.isInteger(assigned[index]) && assigned[index] >= 0 && assigned[index] < columns
