@@ -343,6 +343,9 @@ export function createMasonryDebug() {
         const key = keyLabel(item.key);
         const height = layout.heights[index] ?? 0;
         const child = childByKey.get(key);
+        // Pre-check with layout geometry first: most items are offscreen,
+        // and reading their rects would force layout for boxes never drawn.
+        if (!visible(box.top + position.top, height)) return;
         const rect = child?.getBoundingClientRect();
         const top = rect && rect.height ? rect.top : box.top + position.top;
         const boxHeight = rect && rect.height ? rect.height : height;

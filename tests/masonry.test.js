@@ -19,6 +19,7 @@ describe('standalone masonry', () => {
   it('counts top-level posts, not nested quotes or wrapper markers', () => {
     const dom = new JSDOM(`<main><div data-testid="tweet"><article role="article"><article role="article">quote</article></article></div><article role="article">second</article></main>`);
     expect(outerPosts(dom.window.document.querySelector('main'))).toHaveLength(2);
+    expect(outerPosts(dom.window.document.querySelector('main'), 1)).toHaveLength(1);
   });
   it('does not level columns for a zero-height barrier', () => {
     const result = masonryPositions([100, 250, 0, 90], 2, 652, 12, new Set([2]));
