@@ -1131,8 +1131,10 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     layout.positions.forEach((position, index) => {
       const height = layout.heights[index] ?? 0;
       if (multiColumn && position.left === 0 && position.width >= feedWidth) {
-        resetBottom = position.top + height;
-        for (const left of bottoms.keys()) bottoms.set(left, resetBottom);
+        if (height > 0) {
+          resetBottom = position.top + height;
+          for (const left of bottoms.keys()) bottoms.set(left, resetBottom);
+        }
         return;
       }
       const bottom = bottoms.get(position.left) ?? resetBottom;
@@ -1578,7 +1580,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       if (boundaries.has(index)) bottoms.fill(Math.max(...bottoms));
       if (fullRows.has(index)) {
         const top2 = Math.max(...bottoms);
-        bottoms.fill(height > 0 ? top2 + height + gap : top2);
+        if (height) bottoms.fill(top2 + height + gap);
         return { top: top2, left: 0, width };
       }
       const column = Number.isInteger(assigned[index]) && assigned[index] >= 0 && assigned[index] < columns ? assigned[index] : bottoms.indexOf(Math.min(...bottoms));
