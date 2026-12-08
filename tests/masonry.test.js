@@ -41,6 +41,7 @@ describe('layout cell identity', () => {
     const ids = createCellIdentities();
     const first = ids.keyFor(a, '');
     expect(ids.keyFor(a, '')).toBe(first);
+    expect(ids.peek(a)).toBe(first);
     expect(ids.keyFor(b, '')).not.toBe(first);
     // X reuses a wrapper for another post; the old measurement must not follow it.
     expect(ids.keyFor(a, '999')).not.toBe(first);
@@ -107,6 +108,31 @@ describe('identity-stable masonry placement', () => {
     // Three columns legitimately reassign the fourth card to the shortest third column.
     expect(state.update(entries, 1000).columns).toEqual([0, 1, 2, 2]);
     expect(createMasonryLayout().update(entries, 652).columns).toEqual([0, 1, 0, 0]);
+  });
+  it('carries a cell measurement onto the post identity when a permalink arrives late', () => {
+    const state = createMasonryLayout();
+    state.measure('cell:1', 240, 652, false);
+    state.update([{ key:'cell:1', height:320 }], 652);
+    expect(state.aliasKey('cell:1', 'post:42')).toBe(true);
+    const resolved = state.update([{ key:'post:42', height:320 }], 652);
+    expect(resolved.heights).toEqual([240]);
+    expect(state.hasMeasurement('post:42')).toBe(true);
+    // An existing entry under the new key is never overwritten.
+    state.measure('cell:1', 111, 652, false);
+    expect(state.aliasKey('cell:1', 'post:42')).toBe(false);
+    expect(state.update([{ key:'post:42', height:320 }], 652).heights).toEqual([240]);
+  });
+  it('reports columns cleared across both updates of a single pass', () => {
+    const entries = items(), state = measured(entries);
+    state.update(entries, 652);
+    state.update(entries, 652);
+    state.beginPass();
+    const provisional = state.update(entries, 1000);
+    const final = state.update(entries, 1000);
+    expect(provisional.cleared).toBe(4);
+    expect(final.cleared).toBe(4);
+    state.beginPass();
+    expect(state.update(entries, 1000).cleared).toBe(0);
   });
   it('reflows at the same feed width and remeasures cards, but not full-width rows', () => {
     const entries = [...items(), { key:'loader', fullRow:true }], state = measured(entries);
