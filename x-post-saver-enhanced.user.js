@@ -1498,7 +1498,8 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       setEnabled
     };
     try {
-      Object.defineProperty(globalThis, "__xpsLayoutDebug", { value: probe, configurable: true });
+      const page = typeof unsafeWindow !== "undefined" ? unsafeWindow : globalThis;
+      Object.defineProperty(page, "__xpsLayoutDebug", { value: probe, configurable: true });
     } catch {
     }
     return probe;
