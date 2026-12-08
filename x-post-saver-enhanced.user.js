@@ -1231,7 +1231,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     let loaded = on;
     let placed = /* @__PURE__ */ new Map();
     let previous = null;
-    let passes = 0, lastPassAt = 0, burst = 0;
+    let passes = 0, lastPassAt = 0, burst = 0, clearedTotal = 0;
     let last = null;
     let lastEntry = null;
     let host = null;
@@ -1460,6 +1460,9 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
           const gapMs = lastPassAt ? Math.round(Date.now() - lastPassAt) : null;
           burst = gapMs !== null && gapMs <= THRASH_WINDOW_MS ? burst + 1 : 1;
           lastPassAt = Date.now();
+          const clearedNow = snapshot.layout.cleared ?? 0;
+          const columnsCleared = clearedNow >= clearedTotal ? clearedNow - clearedTotal : clearedNow;
+          clearedTotal = clearedNow;
           passes++;
           const entry = {
             pass: passes,
@@ -1477,7 +1480,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
             movedCount: moves.count,
             moved: moves.moved,
             placed: snapshot.layout.positions.length,
-            columnsCleared: snapshot.layout.cleared ?? 0,
+            columnsCleared,
             heightChanges: { count: heightChanges.length, items: heightChanges.slice(0, 8) },
             promoted,
             gaps: detectGaps(snapshot.layout, GAP_THRESHOLD, snapshot.width),
@@ -1591,13 +1594,11 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     const placements = /* @__PURE__ */ new Map(), measurements = /* @__PURE__ */ new Map();
     let count = 0, currentWidth = 0, cleared = 0;
     return {
-      // apply() calls update() twice per pass (provisional, then final after
-      // measuring), and a column-count change is consumed by the first call.
-      // `cleared` therefore accumulates across the pass and resets here,
-      // not in update(), or the final layout would always report 0.
-      beginPass() {
-        cleared = 0;
-      },
+      // `cleared` is cumulative for the life of this layout: update() is
+      // called from several paths (apply()'s provisional+final pair and the
+      // bridge refresh), any of which may be first to see a column-count
+      // change, so a per-pass reset would lose clears counted by whichever
+      // ran first. The probe reports the delta between its passes instead.
       update(items, width, columns = masonryColumnCount(width)) {
         currentWidth = width;
         if (columns !== count) {
@@ -2211,7 +2212,6 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         container.classList.add("xps-masonry-container");
         document.dispatchEvent(new Event("xps-masonry-change"));
       }
-      renderer.beginPass();
       for (const [from, to] of keyAliases) renderer.aliasKey(from, to);
       const provisional = renderer.update(items, width, columns);
       const mounted = new Map(cells.map((cell) => [cell.item?.key, cell.child]));
