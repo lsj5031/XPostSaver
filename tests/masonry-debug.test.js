@@ -62,16 +62,21 @@ describe('layout journal', () => {
     expect(gaps).toEqual([{ column: 0, top: 212, height: 188, left: 0, width: 320 }]);
   });
 
-  it('classifies promoted wrappers the way the engine classifies full rows', () => {
+  it('keeps promoted cards and barrier rows apart', () => {
     const heights = new Map([['entry:list-1', 612]]);
-    const wrapper = { child: { textContent: 'Promoted by Brand' }, item: { key: 'entry:list-1' },
+    const placed = new Map([['entry:list-1', { column: null, y: 240, height: 612, width: 660 }]]);
+    const row = { child: { textContent: 'loading' }, item: { key: 'entry:list-1' },
       post: false, postCount: 0, fullRow: true };
-    expect(describePromotedCell(wrapper, 4, heights)).toEqual({
-      key: 'entry:list-1', kind: 'full-row:labelled', index: 4, measuredHeight: 612, fullRow: true,
+    expect(describePromotedCell(row, 4, heights, placed)).toEqual({
+      key: 'entry:list-1', kind: 'full-row', index: 4, measuredHeight: 612, fullRow: true,
+      top: 240, paintedWidth: 660,
     });
-    expect(describePromotedCell({ child: { textContent: 'ad' }, item: { key: 'post:7' }, post: true, postCount: 2 }, 0, new Map()))
-      .toMatchObject({ kind: 'multi-post', measuredHeight: null });
-    expect(describePromotedCell({ child: { textContent: 'hello' }, item: { key: 'post:7' }, post: true, postCount: 1 }, 0, new Map()))
+    // An ad is a card even when it has no own permalink.
+    expect(describePromotedCell({ ...row, promoted: true, fullRow: false }, 4, heights, placed))
+      .toMatchObject({ kind: 'promoted', fullRow: false, paintedWidth: 660 });
+    expect(describePromotedCell({ child: {}, item: { key: 'post:7' }, post: true, postCount: 2 }, 0, new Map()))
+      .toMatchObject({ kind: 'multi-post', measuredHeight: null, top: null });
+    expect(describePromotedCell({ child: {}, item: { key: 'post:7' }, post: true, postCount: 1 }, 0, new Map()))
       .toBeNull();
   });
 });
