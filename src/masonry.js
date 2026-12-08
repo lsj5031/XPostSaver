@@ -23,11 +23,17 @@ function masonryCardWidth(width, columns, gap = 12) {
   return (width - gap * (columns - 1)) / columns;
 }
 
-export function outerPosts(root) {
-  return [...root.querySelectorAll(POST)].filter((post) => {
+export function outerPosts(root, limit) {
+  /** @type {Element[]} */
+  const posts = [];
+  for (const post of root.querySelectorAll(POST)) {
     const owner = post.parentElement?.closest(POST);
-    return !owner || !root.contains(owner);
-  });
+    if (!owner || !root.contains(owner)) {
+      posts.push(post);
+      if (limit && posts.length >= limit) break;
+    }
+  }
+  return posts;
 }
 
 // X marks an ad with its own label or wrapper, not by removing the article.
@@ -373,7 +379,7 @@ export function initMasonry({ read, write, permalink }) {
     const primary = document.querySelector('[data-testid="primaryColumn"]');
     if (!primary) return null;
     let best = null, count = 1;
-    for (const post of outerPosts(primary).slice(0, 16)) {
+    for (const post of outerPosts(primary, 16)) {
       for (let node = post.parentElement, depth = 0; node && node !== primary && depth < 9; node = node.parentElement, depth++) {
         const n = [...node.children].filter((child) => child.matches(POST) || outerPosts(child).length === 1).length;
         if (n > count) { best = node; count = n; }
@@ -599,14 +605,18 @@ export function initMasonry({ read, write, permalink }) {
     const cardWidth = masonryCardWidth(width, columns);
     /** @type {Array<[string, string]>} */
     const keyAliases = [];
+    const probeOn = probe.on();
     const domCells = children.map((child) => {
       const posts = child.matches(POST) ? [child] : outerPosts(child);
       const post = posts[0];
       const url = post && permalink(post);
       const id = url && /\/status\/(\d+)/.exec(url)?.[1];
       // A cell with no post is only a full-width barrier when it is not an ad:
-      // promoted cards carry their own markers and belong in a column.
-      const promoted = isPromotedCell(/** @type {Element} */ (child));
+      // promoted cards carry their own markers and belong in a column. For a
+      // cell that has a post, the promoted scan cannot change layout; it
+      // only feeds probe labeling, so skip its selector scans when the
+      // probe is off (the production default).
+      const promoted = post && !probeOn ? false : isPromotedCell(/** @type {Element} */ (child));
       const fullRow = !post && !promoted;
       // Match posts by own identity even if React has not committed the requested slice yet.
       // A permalink can arrive a round late: this node may already have been
@@ -754,7 +764,7 @@ export function initMasonry({ read, write, permalink }) {
     });
     positionStyle(container, '--xps-feed-height', `${layout.height}px`);
     if (anchor) {
-      const error = layout.positions[anchor.i].top + container.getBoundingClientRect().top - anchor.screen;
+      const error = layout.positions[anchor.i].top + feedTop - anchor.screen;
       if (Math.abs(error) >= 1) window.scrollBy({ top:error, behavior:'instant' });
     }
     setStatus('active');
@@ -762,12 +772,12 @@ export function initMasonry({ read, write, permalink }) {
     if (bridge) bridge.geometry = geometry;
     if (bridge && (geometryChanged || bridge.geometryDirty)) refresh(bridge.scroller);
     probe.endPass(probeStarted, { container, cells, items, layout, width, columns, cardWidth,
-      measuredCount:items.filter((item) => item?.key !== undefined && renderer.hasMeasurement(item.key)).length });
-    checkNearEnd(container);
+      measuredCount:probeOn ? items.filter((item) => item?.key !== undefined && renderer.hasMeasurement(item.key)).length : undefined });
+    checkNearEnd(container, feedTop + layout.height);
   }
 
-  function checkNearEnd(container) {
-    const remaining = container.getBoundingClientRect().bottom - innerHeight;
+  function checkNearEnd(container, bottom) {
+    const remaining = (bottom ?? container.getBoundingClientRect().bottom) - innerHeight;
     if (bridge?.fetch && remaining < 1800) {
       const wait = 1200 - (Date.now() - lastFetch);
       if (wait <= 0) {
