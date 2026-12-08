@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.7
+
+- Keep masonry cards from jumping between columns or snapping back to an
+  estimated height between layout passes, by keeping each cell's identity
+  and measurement stable while X reuses wrappers and resolves permalinks.
+- Pack promoted posts into a single masonry column like other cards,
+  instead of treating a wrapper without its own article as a full-width
+  row that levels every column and leaves a blank band above it.
+- Stop zero-height placeholder rows from levelling the columns, which
+  left blank space above the following cards.
+- Add an opt-in masonry layout diagnostic (`?debug=layout` or
+  **Alt+Shift+L**) that journals each layout pass — moves, gaps, promoted
+  rows and height changes — and overlays the measured boxes, for
+  diagnosing layout jumps on a real timeline.
+
 ## 0.6.6
 
 - Keep the column selector’s chevron clear of **Cols: Auto** by reserving its
