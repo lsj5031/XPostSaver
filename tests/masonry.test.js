@@ -122,17 +122,16 @@ describe('identity-stable masonry placement', () => {
     expect(state.aliasKey('cell:1', 'post:42')).toBe(false);
     expect(state.update([{ key:'post:42', height:320 }], 652).heights).toEqual([240]);
   });
-  it('reports columns cleared across both updates of a single pass', () => {
+  it('accumulates columns cleared across updates for the probe to diff', () => {
     const entries = items(), state = measured(entries);
     state.update(entries, 652);
     state.update(entries, 652);
-    state.beginPass();
-    const provisional = state.update(entries, 1000);
-    const final = state.update(entries, 1000);
-    expect(provisional.cleared).toBe(4);
-    expect(final.cleared).toBe(4);
-    state.beginPass();
-    expect(state.update(entries, 1000).cleared).toBe(0);
+    // Any update may be the first to see a new column count (the bridge
+    // refresh path as well as apply()'s provisional/final pair), so the
+    // counter is cumulative and the probe diffs it between passes.
+    expect(state.update(entries, 1000).cleared).toBe(4);
+    expect(state.update(entries, 1000).cleared).toBe(4);
+    expect(state.update(entries, 652).cleared).toBe(8);
   });
   it('reflows at the same feed width and remeasures cards, but not full-width rows', () => {
     const entries = [...items(), { key:'loader', fullRow:true }], state = measured(entries);

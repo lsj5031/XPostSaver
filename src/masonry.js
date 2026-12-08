@@ -106,11 +106,11 @@ export function createMasonryLayout() {
   const placements = new Map(), measurements = new Map();
   let count = 0, currentWidth = 0, cleared = 0;
   return {
-    // apply() calls update() twice per pass (provisional, then final after
-    // measuring), and a column-count change is consumed by the first call.
-    // `cleared` therefore accumulates across the pass and resets here,
-    // not in update(), or the final layout would always report 0.
-    beginPass() { cleared = 0; },
+    // `cleared` is cumulative for the life of this layout: update() is
+    // called from several paths (apply()'s provisional+final pair and the
+    // bridge refresh), any of which may be first to see a column-count
+    // change, so a per-pass reset would lose clears counted by whichever
+    // ran first. The probe reports the delta between its passes instead.
     update(items, width, columns = masonryColumnCount(width)) {
       currentWidth = width;
       if (columns !== count) {
@@ -687,7 +687,6 @@ export function initMasonry({ read, write, permalink }) {
       container.classList.add('xps-masonry-container');
       document.dispatchEvent(new Event('xps-masonry-change'));
     }
-    renderer.beginPass();
     for (const [from, to] of keyAliases) renderer.aliasKey(from, to);
     const provisional = renderer.update(items, width, columns);
     const mounted = new Map(cells.map((cell) => [cell.item?.key, cell.child]));

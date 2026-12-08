@@ -233,7 +233,7 @@ export function createMasonryDebug() {
   let loaded = on;
   /** @type {Map<string, Placed>} */ let placed = new Map();
   /** @type {PassState | null} */ let previous = null;
-  let passes = 0, lastPassAt = 0, burst = 0;
+  let passes = 0, lastPassAt = 0, burst = 0, clearedTotal = 0;
   /** @type {PassSnapshot | null} */ let last = null;
   /** @type {JournalEntry | null} */ let lastEntry = null;
   /** @type {HTMLElement | null} */ let host = null;
@@ -460,6 +460,9 @@ export function createMasonryDebug() {
         const gapMs = lastPassAt ? Math.round(Date.now() - lastPassAt) : null;
         burst = gapMs !== null && gapMs <= THRASH_WINDOW_MS ? burst + 1 : 1;
         lastPassAt = Date.now();
+        const clearedNow = snapshot.layout.cleared ?? 0;
+        const columnsCleared = clearedNow >= clearedTotal ? clearedNow - clearedTotal : clearedNow;
+        clearedTotal = clearedNow;
         passes++;
         const entry = {
           pass: passes, at: lastPassAt, iso: new Date(lastPassAt).toISOString(),
@@ -470,7 +473,7 @@ export function createMasonryDebug() {
           added: signals.added, removed: signals.removed,
           movedCount: moves.count, moved: moves.moved,
           placed: snapshot.layout.positions.length,
-          columnsCleared: snapshot.layout.cleared ?? 0,
+          columnsCleared,
           heightChanges: { count: heightChanges.length, items: heightChanges.slice(0, 8) },
           promoted, gaps: detectGaps(snapshot.layout, GAP_THRESHOLD, snapshot.width),
           thrash: { gapMs, burst, manyMoved: moves.count > THRASH_MOVED_ITEMS },

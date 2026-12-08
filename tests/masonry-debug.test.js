@@ -115,10 +115,10 @@ describe('layout journal', () => {
     try {
       const container = dom.window.document.createElement('main');
       dom.window.document.body.appendChild(container);
-      const snapshot = (items, measuredCount) => ({
+      const snapshot = (items, measuredCount, cleared = 3) => ({
         container, cells: [], items,
         layout: { positions:items.map((_, i) => ({ top:i * 112, left:i ? 332 : 0, width:320 })),
-          heights:items.map(() => 100), columns:items.map((_, i) => i ? 1 : 0), cleared:3 },
+          heights:items.map(() => 100), columns:items.map((_, i) => i ? 1 : 0), cleared },
         width:652, columns:2, cardWidth:320, measuredCount,
       });
       probe = createMasonryDebug();
@@ -131,12 +131,13 @@ describe('layout journal', () => {
       expect(afterOff).toHaveLength(1);
       await new Promise((resolve) => setTimeout(resolve, 320));
       probe.setEnabled(true);
-      probe.endPass(0, snapshot([{ key:'post:1' }, { key:'post:2' }], 1));
-      expect(probe.journal().at(-1)).toMatchObject({ itemCount:2, measuredCount:1, columnsCleared:3 });
+      probe.endPass(0, snapshot([{ key:'post:1' }, { key:'post:2' }], 1, 7));
+      // columnsCleared is the delta of the layout's cumulative counter (7-3).
+      expect(probe.journal().at(-1)).toMatchObject({ itemCount:2, measuredCount:1, columnsCleared:4 });
       await new Promise((resolve) => setTimeout(resolve, 320));
       const persisted = JSON.parse(dom.window.localStorage.getItem('xpsMasonryJournal') ?? '[]');
       expect(persisted.length).toBeGreaterThanOrEqual(2);
-      expect(persisted.at(-1)).toMatchObject({ itemCount:2, measuredCount:1 });
+      expect(persisted.at(-1)).toMatchObject({ itemCount:2, measuredCount:1, columnsCleared:4 });
     } finally {
       probe?.setEnabled(false);
       delete globalThis.__xpsLayoutDebug;
