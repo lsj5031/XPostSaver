@@ -2,6 +2,7 @@
 // X.com Masonry View 1.7.7. See THIRD_PARTY_NOTICES.md (MIT).
 /* global unsafeWindow, exportFunction, cloneInto */
 import css from './masonry.css';
+import { createMasonryDebug } from './masonry-debug.js';
 
 const POST = 'article[role="article"], [data-testid="tweet"]';
 const LIMIT = 120;
@@ -205,6 +206,8 @@ export function initMasonry({ read, write, permalink }) {
   let retryContainer = null, retryCount = 0, retryTimer = 0;
   let bridgeReason = 'waiting for React bridge';
   const warnings = new Set();
+  // Observation only: the probe reads finished passes and writes nothing back.
+  const probe = createMasonryDebug();
   function warn(reason) {
     if (warnings.has(reason) || warnings.size >= 8) return;
     warnings.add(reason);
@@ -451,6 +454,7 @@ export function initMasonry({ read, write, permalink }) {
 
   function apply() {
     timer = 0;
+    const probeStarted = probe.beginPass();
     if (lastRoute !== location.pathname + location.search) {
       rejected = new WeakMap();
       retryCount = 0;
@@ -655,6 +659,7 @@ export function initMasonry({ read, write, permalink }) {
     if (layoutChanged) document.dispatchEvent(new Event('xps-masonry-change'));
     if (bridge) bridge.geometry = geometry;
     if (bridge && (geometryChanged || bridge.geometryDirty)) refresh(bridge.scroller);
+    probe.endPass(probeStarted, { container, cells, items, layout, width, columns, cardWidth });
     checkNearEnd(container);
   }
 
