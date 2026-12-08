@@ -1344,6 +1344,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
           const key = keyLabel(item.key);
           const height = layout.heights[index] ?? 0;
           const child = childByKey.get(key);
+          if (!visible2(box.top + position.top, height)) return;
           const rect = child?.getBoundingClientRect();
           const top = rect && rect.height ? rect.top : box.top + position.top;
           const boxHeight = rect && rect.height ? rect.height : height;
@@ -1529,11 +1530,16 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     return (width - gap * (columns - 1)) / columns;
   }
   __name(masonryCardWidth, "masonryCardWidth");
-  function outerPosts(root) {
-    return [...root.querySelectorAll(POST)].filter((post) => {
+  function outerPosts(root, limit) {
+    const posts = [];
+    for (const post of root.querySelectorAll(POST)) {
       const owner = post.parentElement?.closest(POST);
-      return !owner || !root.contains(owner);
-    });
+      if (!owner || !root.contains(owner)) {
+        posts.push(post);
+        if (limit && posts.length >= limit) break;
+      }
+    }
+    return posts;
   }
   __name(outerPosts, "outerPosts");
   var PROMOTED_WRAPPER = '[data-testid="placementTracking"], [data-promoted], [data-ad], [data-promoted-post], [aria-label*="promoted" i], [aria-label*="sponsored" i]';
@@ -1879,7 +1885,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       const primary = document.querySelector('[data-testid="primaryColumn"]');
       if (!primary) return null;
       let best = null, count = 1;
-      for (const post of outerPosts(primary).slice(0, 16)) {
+      for (const post of outerPosts(primary, 16)) {
         for (let node = post.parentElement, depth = 0; node && node !== primary && depth < 9; node = node.parentElement, depth++) {
           const n = [...node.children].filter((child) => child.matches(POST) || outerPosts(child).length === 1).length;
           if (n > count) {
@@ -2131,12 +2137,13 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       const columns = masonryColumnCount(width, maximumColumns);
       const cardWidth = masonryCardWidth(width, columns);
       const keyAliases = [];
+      const probeOn = probe.on();
       const domCells = children.map((child) => {
         const posts = child.matches(POST) ? [child] : outerPosts(child);
         const post = posts[0];
         const url = post && permalink(post);
         const id = url && /\/status\/(\d+)/.exec(url)?.[1];
-        const promoted = isPromotedCell(
+        const promoted = post && !probeOn ? false : isPromotedCell(
           /** @type {Element} */
           child
         );
@@ -2274,7 +2281,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       });
       positionStyle(container, "--xps-feed-height", `${layout.height}px`);
       if (anchor) {
-        const error = layout.positions[anchor.i].top + container.getBoundingClientRect().top - anchor.screen;
+        const error = layout.positions[anchor.i].top + feedTop - anchor.screen;
         if (Math.abs(error) >= 1) window.scrollBy({ top: error, behavior: "instant" });
       }
       setStatus("active");
@@ -2289,13 +2296,13 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         width,
         columns,
         cardWidth,
-        measuredCount: items.filter((item) => item?.key !== void 0 && renderer.hasMeasurement(item.key)).length
+        measuredCount: probeOn ? items.filter((item) => item?.key !== void 0 && renderer.hasMeasurement(item.key)).length : void 0
       });
-      checkNearEnd(container);
+      checkNearEnd(container, feedTop + layout.height);
     }
     __name(apply, "apply");
-    function checkNearEnd(container) {
-      const remaining = container.getBoundingClientRect().bottom - innerHeight;
+    function checkNearEnd(container, bottom) {
+      const remaining = (bottom ?? container.getBoundingClientRect().bottom) - innerHeight;
       if (bridge?.fetch && remaining < 1800) {
         const wait = 1200 - (Date.now() - lastFetch);
         if (wait <= 0) {
