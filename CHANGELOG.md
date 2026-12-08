@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.8
+
+- Speed up masonry repacking on busy timelines by skipping probe-only cell
+  scans and redundant geometry reads when the layout diagnostic is off, so
+  scrolling and new-card injection stay smoother.
+
 ## 0.6.7
 
 - Keep masonry cards from jumping between columns or snapping back to an
