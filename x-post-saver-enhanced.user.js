@@ -1075,7 +1075,6 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
   var MAX_MOVED = 8;
   var MAX_GAPS = 12;
   var MAX_LABELS = 120;
-  var PROMOTED_TEXT = /promoted|sponsored|赞助|推广/i;
   function keyLabel(key) {
     if (typeof key === "symbol") return `sym:${key.description ?? String(key)}`.slice(0, 48);
     return String(key).slice(0, 48);
@@ -1155,22 +1154,21 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     return gaps.slice(0, MAX_GAPS);
   }
   __name(detectGaps, "detectGaps");
-  function describePromotedCell(cell, index, heights) {
+  function describePromotedCell(cell, index, heights, placed = /* @__PURE__ */ new Map()) {
     const postCount = cell.postCount ?? 0;
     const key = cell.item ? keyLabel(cell.item.key) : "";
-    const kind = !cell.post ? "full-row" : postCount > 1 ? "multi-post" : !cell.item ? "unidentified" : "";
+    const promoted = cell.promoted === true;
+    const kind = promoted ? "promoted" : !cell.post ? "full-row" : postCount > 1 ? "multi-post" : !cell.item ? "unidentified" : "";
     if (!kind) return null;
-    let text2 = "";
-    try {
-      text2 = String(cell.child.textContent ?? "").trim().slice(0, 60);
-    } catch {
-    }
+    const spot = placed.get(key);
     return {
       key: key || `cell:${index}`,
-      kind: PROMOTED_TEXT.test(text2) ? `${kind}:labelled` : kind,
+      kind,
       index,
       measuredHeight: heights.get(key) ?? null,
-      fullRow: !!cell.fullRow
+      fullRow: !!cell.fullRow,
+      top: spot ? spot.y : null,
+      paintedWidth: spot ? spot.width : null
     };
   }
   __name(describePromotedCell, "describePromotedCell");
@@ -1221,7 +1219,8 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       placed.set(key, {
         column: typeof column === "number" ? column : null,
         y: Math.round(position.top),
-        height: snapshot.layout.heights[index] ?? 0
+        height: snapshot.layout.heights[index] ?? 0,
+        width: Math.round(position.width)
       });
     });
     return { state: { width: snapshot.width, columns: snapshot.columns, keys, heights }, placed };
@@ -1396,7 +1395,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
           "position:fixed;left:10px;bottom:10px;max-width:min(460px,calc(100vw - 20px));max-height:40vh;overflow:auto;font:10px/1.35 ui-monospace,monospace;padding:6px 8px;border-radius:6px;background:rgba(0,0,0,0.82);color:#cfe9ff;white-space:pre-wrap;pointer-events:none",
           [
             `layout probe \u2014 Alt+Shift+L toggles \xB7 pass #${entry.pass}`,
-            ...entries.slice(-6).reverse().map((item) => `#${item.pass} ${item.reason} ${item.ms.toFixed(1)}ms c${item.columns} moved=${item.movedCount}` + (item.thrash.manyMoved ? " THRASH" : "") + (item.thrash.gapMs !== null && item.thrash.gapMs <= THRASH_WINDOW_MS ? ` burst=${item.thrash.burst}` : ""))
+            ...entries.slice(-6).reverse().map((item) => `#${item.pass} ${item.reason} ${item.ms.toFixed(1)}ms c${item.columns} placed=${item.placed ?? 0} cleared=${item.columnsCleared ?? 0} dh=${item.heightChanges?.count ?? 0} moved=${item.movedCount}` + (item.thrash.manyMoved ? " THRASH" : "") + (item.thrash.gapMs !== null && item.thrash.gapMs <= THRASH_WINDOW_MS ? ` burst=${item.thrash.burst}` : ""))
           ].join("\n")
         );
         nodes.push(hud);
@@ -1451,9 +1450,14 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
           const heights = state.heights;
           const promoted = [];
           snapshot.cells.forEach((cell, index) => {
-            const item = describePromotedCell(cell, index, heights);
+            const item = describePromotedCell(cell, index, heights, nextPlaced);
             if (item && promoted.length < 8) promoted.push(item);
           });
+          const heightChanges = [];
+          for (const [key, height] of heights) {
+            const before = previous?.heights.get(key);
+            if (before !== void 0 && Math.abs(before - height) > 2) heightChanges.push({ key, from: before, to: height });
+          }
           const gapMs = lastPassAt ? Math.round(Date.now() - lastPassAt) : null;
           burst = gapMs !== null && gapMs <= THRASH_WINDOW_MS ? burst + 1 : 1;
           lastPassAt = Date.now();
@@ -1473,6 +1477,9 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
             removed: signals.removed,
             movedCount: moves.count,
             moved: moves.moved,
+            placed: snapshot.layout.positions.length,
+            columnsCleared: snapshot.layout.cleared ?? 0,
+            heightChanges: { count: heightChanges.length, items: heightChanges.slice(0, 8) },
             promoted,
             gaps: detectGaps(snapshot.layout),
             thrash: { gapMs, burst, manyMoved: moves.count > THRASH_MOVED_ITEMS }
@@ -1524,6 +1531,38 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     });
   }
   __name(outerPosts, "outerPosts");
+  var PROMOTED_WRAPPER = '[data-testid="placementTracking"], [data-promoted], [data-ad], [data-promoted-post], [aria-label*="promoted" i], [aria-label*="sponsored" i]';
+  var PROMOTED_LABEL = /^(?:promoted|sponsored|ad|广告|推广|赞助)(?:\s+by\b.*)?$/i;
+  function isPromotedCell(cell) {
+    if (!cell || typeof cell.querySelector !== "function") return false;
+    if (typeof cell.matches === "function" && cell.matches(PROMOTED_WRAPPER)) return true;
+    if (cell.querySelector(PROMOTED_WRAPPER)) return true;
+    for (const label of cell.querySelectorAll('[data-testid="socialContext"], [data-testid="User-Name"]')) {
+      for (const span of label.querySelectorAll("span")) {
+        let text2 = "";
+        for (const node of span.childNodes ?? []) if (node.nodeType === 3) text2 += node.nodeValue;
+        text2 = text2.trim();
+        if (text2 && text2.length <= 40 && PROMOTED_LABEL.test(text2)) return true;
+      }
+    }
+    return false;
+  }
+  __name(isPromotedCell, "isPromotedCell");
+  function createCellIdentities() {
+    const ids = /* @__PURE__ */ new WeakMap();
+    let minted = 0;
+    return {
+      /** @param {Element} node @param {string} post */
+      keyFor(node, post) {
+        const known = ids.get(node);
+        if (known && known.post === post) return known.key;
+        const key = `cell:${++minted}`;
+        ids.set(node, { key, post });
+        return key;
+      }
+    };
+  }
+  __name(createCellIdentities, "createCellIdentities");
   function masonryPositions(heights, columns, width, gap = 12, fullRows = /* @__PURE__ */ new Set(), assigned = [], boundaries = /* @__PURE__ */ new Set()) {
     const bottoms = Array(columns).fill(0);
     const placed = [];
@@ -1532,7 +1571,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       if (boundaries.has(index)) bottoms.fill(Math.max(...bottoms));
       if (fullRows.has(index)) {
         const top2 = Math.max(...bottoms);
-        if (height) bottoms.fill(top2 + height + gap);
+        bottoms.fill(height > 0 ? top2 + height + gap : top2);
         return { top: top2, left: 0, width };
       }
       const column = Number.isInteger(assigned[index]) && assigned[index] >= 0 && assigned[index] < columns ? assigned[index] : bottoms.indexOf(Math.min(...bottoms));
@@ -1546,12 +1585,14 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
   __name(masonryPositions, "masonryPositions");
   function createMasonryLayout() {
     const placements = /* @__PURE__ */ new Map(), measurements = /* @__PURE__ */ new Map();
-    let count = 0, currentWidth = 0;
+    let count = 0, currentWidth = 0, cleared = 0;
     return {
       update(items, width, columns = masonryColumnCount(width)) {
         currentWidth = width;
+        cleared = 0;
         if (columns !== count) {
           for (const placed of placements.values()) {
+            if (placed.column !== void 0) cleared++;
             placed.column = void 0;
             placed.boundary = false;
           }
@@ -1579,8 +1620,9 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         items.forEach((item, i) => {
           const measuredWidth = measurements.get(item.key)?.width ?? placements.get(item.key)?.measuredWidth;
           const committed = measuredWidth !== void 0;
+          const column = layout.columns[i] ?? (fullRows.has(i) ? placements.get(item.key)?.column : void 0);
           placements.set(item.key, {
-            column: committed ? layout.columns[i] : void 0,
+            column: committed ? column : void 0,
             boundary: boundaries.has(i),
             fullRow: fullRows.has(i),
             committed,
@@ -1588,7 +1630,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
             height: heights[i]
           });
         });
-        return { ...layout, heights };
+        return { ...layout, heights, cleared };
       },
       startRun(key) {
         const placed = placements.get(key);
@@ -1600,7 +1642,6 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         const changed = before?.height !== height || before?.width !== measuredWidth || placed?.fullRow !== fullRow;
         if (placed && placed.fullRow !== fullRow) {
           placed.fullRow = fullRow;
-          placed.column = void 0;
         }
         measurements.delete(key);
         measurements.set(key, { height, width: measuredWidth, fullRow });
@@ -1702,6 +1743,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     const observed = /* @__PURE__ */ new Set();
     let placement = createMasonryLayout();
     let cellGeometry = /* @__PURE__ */ new WeakMap();
+    const cellIds = createCellIdentities();
     let activeRoute = "";
     let rejected = /* @__PURE__ */ new WeakMap();
     let status = "waiting for feed";
@@ -2059,8 +2101,21 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         const post = posts[0];
         const url = post && permalink(post);
         const id = url && /\/status\/(\d+)/.exec(url)?.[1];
-        const item = { key: id ? `post:${id}` : url || /* @__PURE__ */ Symbol("row"), fullRow: !post };
-        return { child, item, id, post: !!post, postCount: posts.length, fullRow: !post };
+        const promoted = isPromotedCell(
+          /** @type {Element} */
+          child
+        );
+        const fullRow = !post && !promoted;
+        const item = {
+          key: id ? `post:${id}` : url || cellIds.keyFor(
+            /** @type {Element} */
+            child,
+            ""
+          ),
+          fullRow,
+          promoted
+        };
+        return { child, item, id, post: !!post, postCount: posts.length, fullRow, promoted };
       });
       let rendered = bridge?.rendered;
       const committedOffsets = /* @__PURE__ */ new Map();
@@ -2098,11 +2153,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
           if (committed && !used.has(committed.key)) item = committed;
           if (!item && Number.isFinite(offset)) item = rendered.find((item2) => !used.has(item2.key) && nativeTop(item2.entry) === offset);
           if (!item) item = rendered.find((item2) => !used.has(item2.key));
-          if (!item) item = {
-            key: previous?.signature === signature ? previous.key : /* @__PURE__ */ Symbol("extra native cell"),
-            entry: null,
-            height: 320
-          };
+          if (!item) item = { key: cellIds.keyFor(child, cell.id || ""), entry: null, height: 320 };
           used.add(item.key);
           cellGeometry.set(child, { key: item.key, signature, paintedKey: previous?.paintedKey });
           return { ...cell, item };
