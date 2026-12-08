@@ -23,20 +23,22 @@ const OVERLAY_ID = 'xps-layout-probe';
 const MAX_MOVED = 8;
 const MAX_GAPS = 12;
 const MAX_LABELS = 120;
-const PROMOTED_TEXT = /promoted|sponsored|赞助|推广/i;
 
 /**
- * @typedef {{ key: string, kind: string, index: number, measuredHeight: number | null, fullRow: boolean }} PromotedItem
+ * @typedef {{ key: string, kind: string, index: number, measuredHeight: number | null,
+ *   fullRow: boolean, top: number | null, paintedWidth: number | null }} PromotedItem
  * @typedef {{ column: number | null, top: number, height: number, left: number, width: number }} GapInfo
  * @typedef {{ key: string, from: { column: number | null, y: number }, to: { column: number | null, y: number }, dy: number }} MovedItem
  * @typedef {{
  *   pass: number, at: number, iso: string, reason: string, also: string[], ms: number,
  *   columns: number, width: number, itemCount: number, measuredCount: number,
  *   added: number, removed: number, movedCount: number, moved: MovedItem[],
+ *   placed: number, columnsCleared: number,
+ *   heightChanges: { count: number, items: Array<{ key: string, from: number, to: number }> },
  *   promoted: PromotedItem[], gaps: GapInfo[],
  *   thrash: { gapMs: number | null, burst: number, manyMoved: boolean },
  * }} JournalEntry
- * @typedef {{ column: number | null, y: number, height: number }} Placed
+ * @typedef {{ column: number | null, y: number, height: number, width: number }} Placed
  * @typedef {{
  *   width: number, columns: number, keys: string[], heights: Map<string, number>,
  * }} PassState
@@ -46,7 +48,7 @@ const PROMOTED_TEXT = /promoted|sponsored|赞助|推广/i;
  *     post?: boolean, postCount?: number, fullRow?: boolean }>,
  *   items: Array<{ key: string | symbol }>,
  *   layout: { positions: Array<{ top: number, left: number, width: number }>,
- *     heights: number[], columns?: Array<number | undefined> },
+ *     heights: number[], columns?: Array<number | undefined>, cleared?: number },
  *   width: number, columns: number, cardWidth: number,
  * }} PassSnapshot
  */
@@ -156,24 +158,27 @@ export function detectGaps(layout, threshold = GAP_THRESHOLD) {
 }
 
 /**
- * The engine calls a cell "full row" when it has no single outer post, which
- * is how promoted/sponsored wrappers and loading rows end up here. Record the
- * structural reason so the overlay and journal can tell them apart.
+ * Record how the engine classified a card it could not simply treat as a post:
+ * a promoted card (its own markers), a full-width row (loading/cursor), a cell
+ * holding several posts, or a duplicate the matcher refused to identify.
  * @param {{ child: Element, item?: { key: string | symbol } | null,
- *   post?: boolean, postCount?: number, fullRow?: boolean }} cell
+ *   post?: boolean, postCount?: number, fullRow?: boolean, promoted?: boolean }} cell
  * @param {number} index
  * @param {Map<string, number>} heights
+ * @param {Map<string, Placed>} [placed]
  * @returns {PromotedItem | null}
  */
-export function describePromotedCell(cell, index, heights) {
+export function describePromotedCell(cell, index, heights, placed = new Map()) {
   const postCount = cell.postCount ?? 0;
   const key = cell.item ? keyLabel(cell.item.key) : '';
-  const kind = !cell.post ? 'full-row' : postCount > 1 ? 'multi-post' : !cell.item ? 'unidentified' : '';
+  const promoted = cell.promoted === true;
+  const kind = promoted ? 'promoted' : !cell.post ? 'full-row' : postCount > 1 ? 'multi-post' :
+    !cell.item ? 'unidentified' : '';
   if (!kind) return null;
-  let text = '';
-  try { text = String(cell.child.textContent ?? '').trim().slice(0, 60); } catch { /* detached node */ }
-  return { key: key || `cell:${index}`, kind: PROMOTED_TEXT.test(text) ? `${kind}:labelled` : kind,
-    index, measuredHeight: heights.get(key) ?? null, fullRow: !!cell.fullRow };
+  const spot = placed.get(key);
+  return { key: key || `cell:${index}`, kind, index,
+    measuredHeight: heights.get(key) ?? null, fullRow: !!cell.fullRow,
+    top: spot ? spot.y : null, paintedWidth: spot ? spot.width : null };
 }
 
 function readFlag() {
@@ -211,7 +216,8 @@ function passState(snapshot) {
     if (!position) return;
     const column = snapshot.layout.columns?.[index];
     placed.set(key, { column: typeof column === 'number' ? column : null,
-      y: Math.round(position.top), height: snapshot.layout.heights[index] ?? 0 });
+      y: Math.round(position.top), height: snapshot.layout.heights[index] ?? 0,
+      width: Math.round(position.width) });
   });
   return { state: { width: snapshot.width, columns: snapshot.columns, keys, heights }, placed };
 }
@@ -375,7 +381,8 @@ export function createMasonryDebug() {
         'background:rgba(0,0,0,0.82);color:#cfe9ff;white-space:pre-wrap;pointer-events:none',
         ['layout probe — Alt+Shift+L toggles · ' + `pass #${entry.pass}`,
           ...entries.slice(-6).reverse().map((item) =>
-            `#${item.pass} ${item.reason} ${item.ms.toFixed(1)}ms c${item.columns} moved=${item.movedCount}` +
+            `#${item.pass} ${item.reason} ${item.ms.toFixed(1)}ms c${item.columns} placed=${item.placed ?? 0}` +
+          ` cleared=${item.columnsCleared ?? 0} dh=${item.heightChanges?.count ?? 0} moved=${item.movedCount}` +
             (item.thrash.manyMoved ? ' THRASH' : '') + (item.thrash.gapMs !== null && item.thrash.gapMs <= THRASH_WINDOW_MS ? ` burst=${item.thrash.burst}` : '')),
         ].join('\n'));
       nodes.push(hud);
@@ -431,9 +438,15 @@ export function createMasonryDebug() {
         /** @type {PromotedItem[]} */
         const promoted = [];
         snapshot.cells.forEach((cell, index) => {
-          const item = describePromotedCell(cell, index, heights);
+          const item = describePromotedCell(cell, index, heights, nextPlaced);
           if (item && promoted.length < 8) promoted.push(item);
         });
+        /** @type {Array<{ key: string, from: number, to: number }>} */
+        const heightChanges = [];
+        for (const [key, height] of heights) {
+          const before = previous?.heights.get(key);
+          if (before !== undefined && Math.abs(before - height) > 2) heightChanges.push({ key, from: before, to: height });
+        }
         const gapMs = lastPassAt ? Math.round(Date.now() - lastPassAt) : null;
         burst = gapMs !== null && gapMs <= THRASH_WINDOW_MS ? burst + 1 : 1;
         lastPassAt = Date.now();
@@ -446,6 +459,9 @@ export function createMasonryDebug() {
           measuredCount: heights.size,
           added: signals.added, removed: signals.removed,
           movedCount: moves.count, moved: moves.moved,
+          placed: snapshot.layout.positions.length,
+          columnsCleared: snapshot.layout.cleared ?? 0,
+          heightChanges: { count: heightChanges.length, items: heightChanges.slice(0, 8) },
           promoted, gaps: detectGaps(snapshot.layout),
           thrash: { gapMs, burst, manyMoved: moves.count > THRASH_MOVED_ITEMS },
         };
