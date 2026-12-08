@@ -122,6 +122,7 @@ describe('layout journal', () => {
         width:652, columns:2, cardWidth:320, measuredCount,
       });
       probe = createMasonryDebug();
+      expect(globalThis.__xpsLayoutDebug).toBe(probe);
       probe.setEnabled(true);
       probe.endPass(0, snapshot([{ key:'post:1' }], 1));
       // Toggling off must flush the pending (250ms-debounced) journal write.

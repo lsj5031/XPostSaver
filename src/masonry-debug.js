@@ -1,4 +1,5 @@
 // @ts-check
+/* global unsafeWindow */
 /**
  * Observation-only probe for the masonry engine.
  *
@@ -488,9 +489,12 @@ export function createMasonryDebug() {
     setEnabled,
   };
 
-  // Useful from the console without leaving the page; off unless the probe is on.
+  // Useful from the devtools console without leaving the page. The probe
+  // runs in the userscript sandbox, whose globalThis is not the page window
+  // the console evaluates in, so expose it on unsafeWindow (page world).
   try {
-    Object.defineProperty(globalThis, '__xpsLayoutDebug', { value: probe, configurable: true });
+    const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : globalThis;
+    Object.defineProperty(page, '__xpsLayoutDebug', { value: probe, configurable: true });
   } catch { /* frozen page global */ }
 
   return probe;
