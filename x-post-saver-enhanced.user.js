@@ -1064,6 +1064,441 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
   // src/masonry.css
   var masonry_default = '.xps-masonry-container {\n  display: block !important;\n  position: relative !important;\n  height: var(--xps-feed-height, auto) !important;\n  min-height: 0 !important;\n  padding: 0 !important;\n  overflow-anchor: none;\n}\n.xps-masonry-container > .xps-masonry-item {\n  position: absolute !important;\n  top: 0 !important;\n  left: 0 !important;\n  right: auto !important;\n  bottom: auto !important;\n  transform: translate(var(--xps-card-x, 0px), var(--xps-card-y, 0px)) !important;\n  width: var(--xps-card-width) !important;\n  max-width: var(--xps-card-width) !important;\n  height: auto !important;\n  min-height: 0 !important;\n  max-height: none !important;\n  margin: 0 !important;\n  box-sizing: border-box !important;\n  min-width: 0 !important;\n}\n.xps-masonry-item img, .xps-masonry-item video { max-width: 100%; }\n.xps-masonry-item :is(article[role="article"], [data-testid="tweet"]) {\n  max-width: 100% !important;\n  box-sizing: border-box;\n}\n.xps-masonry-item > article, .xps-masonry-item > [data-testid="tweet"] {\n  width: 100% !important;\n  max-width: none !important;\n  box-sizing: border-box;\n}\n';
 
+  // src/masonry-debug.js
+  var JOURNAL_KEY = "xpsMasonryJournal";
+  var DEBUG_KEY = "xpsMasonryDebug";
+  var JOURNAL_LIMIT = 200;
+  var GAP_THRESHOLD = 24;
+  var THRASH_WINDOW_MS = 250;
+  var THRASH_MOVED_ITEMS = 5;
+  var OVERLAY_ID = "xps-layout-probe";
+  var MAX_MOVED = 8;
+  var MAX_GAPS = 12;
+  var MAX_LABELS = 120;
+  var PROMOTED_TEXT = /promoted|sponsored|赞助|推广/i;
+  function keyLabel(key) {
+    if (typeof key === "symbol") return `sym:${key.description ?? String(key)}`.slice(0, 48);
+    return String(key).slice(0, 48);
+  }
+  __name(keyLabel, "keyLabel");
+  function journalPush(list, entry, limit = JOURNAL_LIMIT) {
+    list.push(entry);
+    if (list.length > limit) list.splice(0, list.length - limit);
+    return list;
+  }
+  __name(journalPush, "journalPush");
+  function passSignals(previous, next) {
+    if (!previous) return { reasons: ["first layout pass"], added: next.keys.length, removed: 0, heightChanged: false };
+    const before = new Set(previous.keys), after = new Set(next.keys);
+    let added = 0, removed = 0;
+    for (const key of after) if (!before.has(key)) added++;
+    for (const key of before) if (!after.has(key)) removed++;
+    let heightChanged = false;
+    for (const [key, height] of next.heights) {
+      if (previous.heights.has(key) && previous.heights.get(key) !== height) {
+        heightChanged = true;
+        break;
+      }
+    }
+    const reasons = [];
+    if (next.width !== previous.width) reasons.push("window resize");
+    if (next.columns !== previous.columns) reasons.push("column count change");
+    if (added || removed) reasons.push(added ? "new cards injected" : "cards removed");
+    if (heightChanged) reasons.push("measured item height changed");
+    if (!reasons.length) reasons.push("viewport scroll");
+    return { reasons, added, removed, heightChanged };
+  }
+  __name(passSignals, "passSignals");
+  function moveSummary(previous, next, limit = MAX_MOVED) {
+    const moved = [];
+    for (const [key, after] of next) {
+      const before = previous.get(key);
+      if (!before) continue;
+      const dy = Math.round(after.y - before.y);
+      if (!dy && before.column === after.column) continue;
+      moved.push({ key, from: { column: before.column, y: before.y }, to: { column: after.column, y: after.y }, dy });
+    }
+    const count = moved.length;
+    moved.sort((a, b) => Math.abs(b.dy) - Math.abs(a.dy));
+    return { count, moved: moved.slice(0, limit) };
+  }
+  __name(moveSummary, "moveSummary");
+  function detectGaps(layout, threshold = GAP_THRESHOLD) {
+    const groups = /* @__PURE__ */ new Map();
+    layout.positions.forEach((position, index) => {
+      const group = groups.get(position.left) ?? [];
+      group.push(index);
+      groups.set(position.left, group);
+    });
+    const gaps = [];
+    for (const indices of groups.values()) {
+      indices.sort((a, b) => layout.positions[a].top - layout.positions[b].top);
+      let bottom = 0;
+      for (const index of indices) {
+        const position = layout.positions[index];
+        const height = layout.heights[index] ?? 0;
+        const hole = position.top - bottom;
+        if (hole > threshold) {
+          const column = layout.columns?.[index];
+          gaps.push({
+            column: typeof column === "number" ? column : null,
+            top: Math.round(bottom),
+            height: Math.round(hole),
+            left: Math.round(position.left),
+            width: Math.round(position.width)
+          });
+        }
+        bottom = Math.max(bottom, position.top + height);
+      }
+    }
+    gaps.sort((a, b) => b.height - a.height);
+    return gaps.slice(0, MAX_GAPS);
+  }
+  __name(detectGaps, "detectGaps");
+  function describePromotedCell(cell, index, heights) {
+    const postCount = cell.postCount ?? 0;
+    const key = cell.item ? keyLabel(cell.item.key) : "";
+    const kind = !cell.post ? "full-row" : postCount > 1 ? "multi-post" : !cell.item ? "unidentified" : "";
+    if (!kind) return null;
+    let text2 = "";
+    try {
+      text2 = String(cell.child.textContent ?? "").trim().slice(0, 60);
+    } catch {
+    }
+    return {
+      key: key || `cell:${index}`,
+      kind: PROMOTED_TEXT.test(text2) ? `${kind}:labelled` : kind,
+      index,
+      measuredHeight: heights.get(key) ?? null,
+      fullRow: !!cell.fullRow
+    };
+  }
+  __name(describePromotedCell, "describePromotedCell");
+  function readFlag() {
+    try {
+      return localStorage.getItem(DEBUG_KEY) === "1";
+    } catch {
+      return false;
+    }
+  }
+  __name(readFlag, "readFlag");
+  function wantsDebug() {
+    try {
+      return /[?&]debug=layout(?:&|$)/.test(location.search);
+    } catch {
+      return false;
+    }
+  }
+  __name(wantsDebug, "wantsDebug");
+  function readJournal() {
+    try {
+      const raw = localStorage.getItem(JOURNAL_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.slice(-JOURNAL_LIMIT) : [];
+    } catch {
+      return (
+        /** @type {JournalEntry[]} */
+        []
+      );
+    }
+  }
+  __name(readJournal, "readJournal");
+  function nowMs() {
+    return typeof performance === "object" && performance ? performance.now() : Date.now();
+  }
+  __name(nowMs, "nowMs");
+  function passState(snapshot) {
+    const placed = /* @__PURE__ */ new Map();
+    const heights = /* @__PURE__ */ new Map();
+    const keys = [];
+    snapshot.items.forEach((item, index) => {
+      const key = keyLabel(item.key);
+      keys.push(key);
+      heights.set(key, snapshot.layout.heights[index] ?? 0);
+      const position = snapshot.layout.positions[index];
+      if (!position) return;
+      const column = snapshot.layout.columns?.[index];
+      placed.set(key, {
+        column: typeof column === "number" ? column : null,
+        y: Math.round(position.top),
+        height: snapshot.layout.heights[index] ?? 0
+      });
+    });
+    return { state: { width: snapshot.width, columns: snapshot.columns, keys, heights }, placed };
+  }
+  __name(passState, "passState");
+  function createMasonryDebug() {
+    let on = wantsDebug() || readFlag();
+    let entries = on ? readJournal() : [];
+    let loaded = on;
+    let placed = /* @__PURE__ */ new Map();
+    let previous = null;
+    let passes = 0, lastPassAt = 0, burst = 0;
+    let last = null;
+    let lastEntry = null;
+    let host = null;
+    let root = null;
+    let frame = 0, writeTimer = 0;
+    function load() {
+      if (loaded) return;
+      loaded = true;
+      entries = readJournal();
+    }
+    __name(load, "load");
+    function flush() {
+      if (!on) return;
+      writeTimer = 0;
+      try {
+        localStorage.setItem(JOURNAL_KEY, JSON.stringify(entries));
+      } catch {
+      }
+    }
+    __name(flush, "flush");
+    function persist() {
+      if (writeTimer) return;
+      writeTimer = window.setTimeout(flush, 250);
+    }
+    __name(persist, "persist");
+    function clear() {
+      entries = [];
+      loaded = true;
+      try {
+        localStorage.removeItem(JOURNAL_KEY);
+      } catch {
+      }
+    }
+    __name(clear, "clear");
+    function label(styles, text2) {
+      const node = document.createElement("div");
+      node.style.cssText = styles;
+      if (text2) node.textContent = text2;
+      return node;
+    }
+    __name(label, "label");
+    function ensureOverlay() {
+      if (host?.isConnected) return;
+      const existing = document.getElementById(OVERLAY_ID);
+      host = existing instanceof HTMLElement ? existing : document.createElement("div");
+      if (!existing) {
+        host.id = OVERLAY_ID;
+        host.setAttribute("aria-hidden", "true");
+        host.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483646;contain:layout style;";
+        (document.body || document.documentElement).appendChild(host);
+      }
+      root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
+      window.addEventListener("scroll", scheduleDraw, { passive: true, capture: true });
+      window.addEventListener("resize", scheduleDraw);
+    }
+    __name(ensureOverlay, "ensureOverlay");
+    function teardown() {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      window.removeEventListener("scroll", scheduleDraw, { capture: true });
+      window.removeEventListener("resize", scheduleDraw);
+      host?.remove();
+      host = null;
+      root = null;
+    }
+    __name(teardown, "teardown");
+    function scheduleDraw() {
+      if (!on || !root || frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        draw();
+      });
+    }
+    __name(scheduleDraw, "scheduleDraw");
+    function draw() {
+      if (!on || !root || !last || !lastEntry) return;
+      try {
+        const snapshot = last, entry = lastEntry;
+        const { container, cells, items, layout, width, columns, cardWidth } = snapshot;
+        if (!container.isConnected) {
+          root.replaceChildren();
+          return;
+        }
+        const box = container.getBoundingClientRect();
+        const nodes = [];
+        const line = /* @__PURE__ */ __name((left, top, size, styles) => nodes.push(label(
+          `position:fixed;left:${left}px;top:${top}px;${size};${styles}`
+        )), "line");
+        const visible2 = /* @__PURE__ */ __name((top, height) => top + height > 0 && top < window.innerHeight, "visible");
+        const columnWidth = cardWidth + 12;
+        for (let index = 0; index <= columns; index++) {
+          const x = box.left + index * columnWidth;
+          if (index) line(x - 6, Math.max(0, box.top), "height:100vh", "border-left:1px dashed rgba(0,190,255,0.45)");
+        }
+        line(
+          box.left,
+          Math.max(0, box.top),
+          `width:${Math.max(0, Math.min(width, window.innerWidth - box.left))}px;height:1px`,
+          "background:rgba(0,190,255,0.6)"
+        );
+        const childByKey = /* @__PURE__ */ new Map();
+        for (const cell of cells) if (cell.item) childByKey.set(keyLabel(cell.item.key), cell.child);
+        const promotedByKey = new Map(entry.promoted.map((item) => [item.key, item]));
+        let drawn = 0;
+        items.forEach((item, index) => {
+          const position = layout.positions[index];
+          if (!position || drawn >= MAX_LABELS) return;
+          const key = keyLabel(item.key);
+          const height = layout.heights[index] ?? 0;
+          const child = childByKey.get(key);
+          const rect = child?.getBoundingClientRect();
+          const top = rect && rect.height ? rect.top : box.top + position.top;
+          const boxHeight = rect && rect.height ? rect.height : height;
+          if (!visible2(top, boxHeight)) return;
+          drawn++;
+          const promoted = promotedByKey.get(key);
+          const colour = promoted ? "rgba(255,0,200,0.95)" : child ? "rgba(0,230,255,0.8)" : "rgba(255,200,0,0.85)";
+          line(
+            Math.round(rect?.left ?? box.left + position.left),
+            Math.round(top),
+            `width:${Math.round(boxHeight ? rect?.width ?? position.width : position.width)}px;height:${Math.round(boxHeight)}px`,
+            `border:1px solid ${colour};box-sizing:border-box`
+          );
+          if (rect) nodes.push(label(
+            `position:fixed;left:${Math.round(rect.left) + 3}px;top:${Math.round(rect.top) + 2}px;font:10px/1.2 ui-monospace,monospace;padding:1px 3px;border-radius:2px;background:rgba(0,0,0,0.75);color:${colour};white-space:nowrap`,
+            `${promoted ? "PROMOTED " : ""}${key} c${layout.columns?.[index] ?? "?"} h${Math.round(height)}`
+          ));
+        });
+        for (const promoted of entry.promoted) {
+          if (childByKey.has(promoted.key)) continue;
+          const cell = cells[promoted.index];
+          const rect = cell?.child.getBoundingClientRect();
+          if (!rect || !visible2(rect.top, rect.height)) continue;
+          line(
+            Math.round(rect.left),
+            Math.round(rect.top),
+            `width:${Math.round(rect.width)}px;height:${Math.round(rect.height)}px`,
+            "border:2px dashed rgba(255,0,200,0.95);box-sizing:border-box"
+          );
+          nodes.push(label(
+            `position:fixed;left:${Math.round(rect.left) + 3}px;top:${Math.round(rect.top) + 2}px;font:10px/1.2 ui-monospace,monospace;padding:1px 3px;background:rgba(0,0,0,0.75);color:rgba(255,0,200,0.95)`,
+            `${promoted.key} ${promoted.kind} h=${promoted.measuredHeight ?? "none"}`
+          ));
+        }
+        for (const gap of entry.gaps) {
+          const top = box.top + gap.top;
+          if (!visible2(top, gap.height)) continue;
+          line(
+            Math.round(box.left + gap.left),
+            Math.round(top),
+            `width:${gap.width}px;height:${gap.height}px`,
+            "background:rgba(255,0,70,0.16);border:1px dashed rgba(255,0,70,0.85);box-sizing:border-box"
+          );
+          nodes.push(label(
+            `position:fixed;left:${Math.round(box.left + gap.left) + 3}px;top:${Math.round(top) + 2}px;font:10px/1.2 ui-monospace,monospace;padding:1px 3px;background:rgba(0,0,0,0.75);color:rgba(255,90,130,1)`,
+            `GAP ${gap.height}px`
+          ));
+        }
+        const hud = label(
+          "position:fixed;left:10px;bottom:10px;max-width:min(460px,calc(100vw - 20px));max-height:40vh;overflow:auto;font:10px/1.35 ui-monospace,monospace;padding:6px 8px;border-radius:6px;background:rgba(0,0,0,0.82);color:#cfe9ff;white-space:pre-wrap;pointer-events:none",
+          [
+            `layout probe \u2014 Alt+Shift+L toggles \xB7 pass #${entry.pass}`,
+            ...entries.slice(-6).reverse().map((item) => `#${item.pass} ${item.reason} ${item.ms.toFixed(1)}ms c${item.columns} moved=${item.movedCount}` + (item.thrash.manyMoved ? " THRASH" : "") + (item.thrash.gapMs !== null && item.thrash.gapMs <= THRASH_WINDOW_MS ? ` burst=${item.thrash.burst}` : ""))
+          ].join("\n")
+        );
+        nodes.push(hud);
+        root.replaceChildren(...nodes);
+      } catch {
+      }
+    }
+    __name(draw, "draw");
+    function setEnabled(value) {
+      on = value;
+      if (on) load();
+      try {
+        localStorage.setItem(DEBUG_KEY, on ? "1" : "0");
+      } catch {
+      }
+      if (!on) {
+        teardown();
+        flush();
+        return;
+      }
+      ensureOverlay();
+      scheduleDraw();
+    }
+    __name(setEnabled, "setEnabled");
+    function onKey(event) {
+      if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey) return;
+      if (String(event.key).toLowerCase() !== "l") return;
+      const target = event.target;
+      if (target instanceof Element && target.closest('input, textarea, select, [contenteditable], [role="textbox"]')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setEnabled(!on);
+    }
+    __name(onKey, "onKey");
+    document.addEventListener("keydown", onKey, true);
+    window.addEventListener("pagehide", () => {
+      if (on) flush();
+    });
+    if (on) ensureOverlay();
+    const probe = {
+      on: /* @__PURE__ */ __name(() => on, "on"),
+      beginPass() {
+        return on ? nowMs() : 0;
+      },
+      endPass(started, snapshot) {
+        if (!on) return;
+        try {
+          last = snapshot;
+          const { state, placed: nextPlaced } = passState(snapshot);
+          const signals = passSignals(previous, state);
+          const moves = moveSummary(placed, nextPlaced);
+          const heights = state.heights;
+          const promoted = [];
+          snapshot.cells.forEach((cell, index) => {
+            const item = describePromotedCell(cell, index, heights);
+            if (item && promoted.length < 8) promoted.push(item);
+          });
+          const gapMs = lastPassAt ? Math.round(Date.now() - lastPassAt) : null;
+          burst = gapMs !== null && gapMs <= THRASH_WINDOW_MS ? burst + 1 : 1;
+          lastPassAt = Date.now();
+          passes++;
+          const entry = {
+            pass: passes,
+            at: lastPassAt,
+            iso: new Date(lastPassAt).toISOString(),
+            reason: signals.reasons[0],
+            also: signals.reasons.slice(1),
+            ms: started ? Math.max(0, nowMs() - started) : 0,
+            columns: snapshot.columns,
+            width: Math.round(snapshot.width),
+            itemCount: snapshot.items.length,
+            measuredCount: heights.size,
+            added: signals.added,
+            removed: signals.removed,
+            movedCount: moves.count,
+            moved: moves.moved,
+            promoted,
+            gaps: detectGaps(snapshot.layout),
+            thrash: { gapMs, burst, manyMoved: moves.count > THRASH_MOVED_ITEMS }
+          };
+          lastEntry = entry;
+          journalPush(entries, entry);
+          persist();
+          previous = state;
+          placed = nextPlaced;
+          scheduleDraw();
+        } catch {
+        }
+      },
+      journal: /* @__PURE__ */ __name(() => entries, "journal"),
+      journalJson: /* @__PURE__ */ __name(() => JSON.stringify(entries, null, 2), "journalJson"),
+      clear,
+      setEnabled
+    };
+    try {
+      Object.defineProperty(globalThis, "__xpsLayoutDebug", { value: probe, configurable: true });
+    } catch {
+    }
+    return probe;
+  }
+  __name(createMasonryDebug, "createMasonryDebug");
+
   // src/masonry.js
   var POST = 'article[role="article"], [data-testid="tweet"]';
   var LIMIT = 120;
@@ -1273,6 +1708,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     let retryContainer = null, retryCount = 0, retryTimer = 0;
     let bridgeReason = "waiting for React bridge";
     const warnings = /* @__PURE__ */ new Set();
+    const probe = createMasonryDebug();
     function warn(reason) {
       if (warnings.has(reason) || warnings.size >= 8) return;
       warnings.add(reason);
@@ -1539,6 +1975,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     __name(connect, "connect");
     function apply() {
       timer = 0;
+      const probeStarted = probe.beginPass();
       if (lastRoute !== location.pathname + location.search) {
         rejected = /* @__PURE__ */ new WeakMap();
         retryCount = 0;
@@ -1748,6 +2185,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       if (layoutChanged) document.dispatchEvent(new Event("xps-masonry-change"));
       if (bridge) bridge.geometry = geometry;
       if (bridge && (geometryChanged || bridge.geometryDirty)) refresh(bridge.scroller);
+      probe.endPass(probeStarted, { container, cells, items, layout, width, columns, cardWidth });
       checkNearEnd(container);
     }
     __name(apply, "apply");
