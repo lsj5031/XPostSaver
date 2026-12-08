@@ -30,6 +30,49 @@ export function outerPosts(root) {
   });
 }
 
+// X marks an ad with its own label or wrapper, not by removing the article.
+// A promoted post is still a card: it belongs in a column, never in a barrier.
+const PROMOTED_WRAPPER = '[data-testid="placementTracking"], [data-promoted], [data-ad], ' +
+  '[data-promoted-post], [aria-label*="promoted" i], [aria-label*="sponsored" i]';
+const PROMOTED_LABEL = /^(?:promoted|sponsored|ad|广告|推广|赞助)(?:\s+by\b.*)?$/i;
+
+/** @param {Element} cell */
+export function isPromotedCell(cell) {
+  if (!cell || typeof cell.querySelector !== 'function') return false;
+  if (typeof cell.matches === 'function' && cell.matches(PROMOTED_WRAPPER)) return true;
+  if (cell.querySelector(PROMOTED_WRAPPER)) return true;
+  // The label sits in the social-context row. Test each span's own text so a
+  // post that merely writes the word "promoted" is not treated as an ad.
+  for (const label of cell.querySelectorAll('[data-testid="socialContext"], [data-testid="User-Name"]')) {
+    for (const span of label.querySelectorAll('span')) {
+      let text = '';
+      for (const node of span.childNodes ?? []) if (node.nodeType === 3) text += node.nodeValue;
+      text = text.trim();
+      if (text && text.length <= 40 && PROMOTED_LABEL.test(text)) return true;
+    }
+  }
+  return false;
+}
+
+// A DOM cell keeps one identity for as long as it stays the same card. X reuses
+// wrappers and a permalink can arrive a round late, so an identity minted per
+// round (a fresh Symbol) filed this card's measurement under a key that no
+// later round could find, and the next pass re-estimated the height.
+export function createCellIdentities() {
+  const ids = new WeakMap();
+  let minted = 0;
+  return {
+    /** @param {Element} node @param {string} post */
+    keyFor(node, post) {
+      const known = ids.get(node);
+      if (known && known.post === post) return known.key;
+      const key = `cell:${++minted}`;
+      ids.set(node, { key, post });
+      return key;
+    },
+  };
+}
+
 export function masonryPositions(heights, columns, width, gap = 12, fullRows = new Set(), assigned = [], boundaries = new Set()) {
   const bottoms = Array(columns).fill(0);
   const placed = [];
@@ -38,7 +81,10 @@ export function masonryPositions(heights, columns, width, gap = 12, fullRows = n
     if (boundaries.has(index)) bottoms.fill(Math.max(...bottoms));
     if (fullRows.has(index)) {
       const top = Math.max(...bottoms);
-      if (height) bottoms.fill(top + height + gap);
+      // The band keeps every column already placed above it and only moves the
+      // rows below. A zero-height band reserves nothing, but later rows must
+      // still start at its edge instead of above it, which would reorder them.
+      bottoms.fill(height > 0 ? top + height + gap : top);
       return { top, left: 0, width };
     }
     const column = Number.isInteger(assigned[index]) && assigned[index] >= 0 && assigned[index] < columns
@@ -56,12 +102,14 @@ export function masonryPositions(heights, columns, width, gap = 12, fullRows = n
 // loaded list on every update, so unloaded history and detached DOM cannot grow it.
 export function createMasonryLayout() {
   const placements = new Map(), measurements = new Map();
-  let count = 0, currentWidth = 0;
+  let count = 0, currentWidth = 0, cleared = 0;
   return {
     update(items, width, columns = masonryColumnCount(width)) {
       currentWidth = width;
+      cleared = 0;
       if (columns !== count) {
         for (const placed of placements.values()) {
+          if (placed.column !== undefined) cleared++;
           placed.column = undefined;
           placed.boundary = false;
         }
@@ -82,12 +130,16 @@ export function createMasonryLayout() {
       items.forEach((item, i) => {
         const measuredWidth = measurements.get(item.key)?.width ?? placements.get(item.key)?.measuredWidth;
         const committed = measuredWidth !== undefined;
+        // A full-row row owns no column of its own, so it must not erase the
+        // column its card already owns: the next round may hand it back as a
+        // card, and it has to return there instead of hopping columns.
+        const column = layout.columns[i] ?? (fullRows.has(i) ? placements.get(item.key)?.column : undefined);
         // Estimated offscreen entries have not been placed yet. Their predictions
         // may change; measured/rendered identities commit their column just once.
-        placements.set(item.key, { column:committed ? layout.columns[i] : undefined,
+        placements.set(item.key, { column:committed ? column : undefined,
           boundary:boundaries.has(i), fullRow:fullRows.has(i), committed, measuredWidth, height:heights[i] });
       });
-      return { ...layout, heights };
+      return { ...layout, heights, cleared };
     },
     startRun(key) {
       const placed = placements.get(key);
@@ -98,8 +150,9 @@ export function createMasonryLayout() {
       const before = measurements.get(key), placed = placements.get(key);
       const changed = before?.height !== height || before?.width !== measuredWidth || placed?.fullRow !== fullRow;
       if (placed && placed.fullRow !== fullRow) {
+        // Keep the committed column. A card that is momentarily classified as a
+        // full-row row must return to where it was, not to the shortest column.
         placed.fullRow = fullRow;
-        placed.column = undefined;
       }
       measurements.delete(key);
       measurements.set(key, { height, width:measuredWidth, fullRow });
@@ -200,6 +253,7 @@ export function initMasonry({ read, write, permalink }) {
   const observed = new Set();
   let placement = createMasonryLayout();
   let cellGeometry = new WeakMap();
+  const cellIds = createCellIdentities();
   let activeRoute = '';
   let rejected = new WeakMap();
   let status = 'waiting for feed';
@@ -522,9 +576,14 @@ export function initMasonry({ read, write, permalink }) {
       const post = posts[0];
       const url = post && permalink(post);
       const id = url && /\/status\/(\d+)/.exec(url)?.[1];
+      // A cell with no post is only a full-width barrier when it is not an ad:
+      // promoted cards carry their own markers and belong in a column.
+      const promoted = isPromotedCell(/** @type {Element} */ (child));
+      const fullRow = !post && !promoted;
       // Match posts by own identity even if React has not committed the requested slice yet.
-      const item = { key:id ? `post:${id}` : url || Symbol('row'), fullRow:!post };
-      return { child, item, id, post:!!post, postCount:posts.length, fullRow:!post };
+      const item = { key:id ? `post:${id}` : url || cellIds.keyFor(/** @type {Element} */ (child), ''),
+        fullRow, promoted };
+      return { child, item, id, post:!!post, postCount:posts.length, fullRow, promoted };
     });
     let rendered = bridge?.rendered;
     const committedOffsets = new Map();
@@ -572,8 +631,9 @@ export function initMasonry({ read, write, permalink }) {
         // Last-resort geometry association for new/opaque shapes. It does not
         // confer a permalink, saved-post identity or shortcut target.
         if (!item) item = rendered.find((item) => !used.has(item.key));
-        if (!item) item = { key:previous?.signature === signature ? previous.key : Symbol('extra native cell'),
-          entry:null, height:320 };
+        // No identity evidence at all: keep this node's own slot. A fresh
+        // Symbol here lost the measurement on the next round.
+        if (!item) item = { key:cellIds.keyFor(child, cell.id || ''), entry:null, height:320 };
         used.add(item.key);
         cellGeometry.set(child, { key:item.key, signature, paintedKey:previous?.paintedKey });
         return { ...cell, item };
