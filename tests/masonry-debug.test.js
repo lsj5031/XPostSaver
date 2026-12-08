@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { JSDOM } from 'jsdom';
 import {
-  JOURNAL_LIMIT, describePromotedCell, detectGaps, journalPush, moveSummary, passSignals,
+  JOURNAL_LIMIT, createMasonryDebug, describePromotedCell, detectGaps, journalPush, moveSummary, passSignals,
 } from '../src/masonry-debug.js';
 
 const state = (width, columns, entries) => ({
@@ -62,6 +63,23 @@ describe('layout journal', () => {
     expect(gaps).toEqual([{ column: 0, top: 212, height: 188, left: 0, width: 320 }]);
   });
 
+  it('does not report the space a full-width band levels off as a hole', () => {
+    const layout = {
+      positions: [
+        { top: 0, left: 0, width: 320 }, { top: 0, left: 332, width: 320 },
+        { top: 262, left: 0, width: 652 },
+        { top: 314, left: 0, width: 320 }, { top: 314, left: 332, width: 320 },
+      ],
+      heights: [100, 250, 40, 90, 60],
+      columns: [0, 1, undefined, 0, 1],
+    };
+    expect(detectGaps(layout, 24, 652)).toEqual([]);
+    const holed = { ...layout, positions: layout.positions.map((p, i) =>
+      i === 4 ? { ...p, top: 600 } : p) };
+    expect(detectGaps(holed, 24, 652)).toEqual([
+      { column: 1, top: 302, height: 298, left: 332, width: 320 }]);
+  });
+
   it('keeps promoted cards and barrier rows apart', () => {
     const heights = new Map([['entry:list-1', 612]]);
     const placed = new Map([['entry:list-1', { column: null, y: 240, height: 612, width: 660 }]]);
@@ -78,5 +96,51 @@ describe('layout journal', () => {
       .toMatchObject({ kind: 'multi-post', measuredHeight: null, top: null });
     expect(describePromotedCell({ child: {}, item: { key: 'post:7' }, post: true, postCount: 1 }, 0, new Map()))
       .toBeNull();
+  });
+
+  it('persists across a toggle off and on, and reports the real measured count', async () => {
+    const dom = new JSDOM('<!doctype html><body></body>', { url:'http://localhost/', pretendToBeVisual:true });
+    const keys = ['document', 'window', 'localStorage', 'location', 'Element', 'HTMLElement',
+      'requestAnimationFrame', 'cancelAnimationFrame'];
+    const saved = new Map(keys.map((k) => [k, globalThis[k]]));
+    globalThis.document = dom.window.document;
+    globalThis.window = dom.window;
+    globalThis.localStorage = dom.window.localStorage;
+    globalThis.location = dom.window.location;
+    globalThis.Element = dom.window.Element;
+    globalThis.HTMLElement = dom.window.HTMLElement;
+    globalThis.requestAnimationFrame = dom.window.requestAnimationFrame;
+    globalThis.cancelAnimationFrame = dom.window.cancelAnimationFrame;
+    let probe;
+    try {
+      const container = dom.window.document.createElement('main');
+      dom.window.document.body.appendChild(container);
+      const snapshot = (items, measuredCount) => ({
+        container, cells: [], items,
+        layout: { positions:items.map((_, i) => ({ top:i * 112, left:i ? 332 : 0, width:320 })),
+          heights:items.map(() => 100), columns:items.map((_, i) => i ? 1 : 0), cleared:3 },
+        width:652, columns:2, cardWidth:320, measuredCount,
+      });
+      probe = createMasonryDebug();
+      probe.setEnabled(true);
+      probe.endPass(0, snapshot([{ key:'post:1' }], 1));
+      // Toggling off must flush the pending (250ms-debounced) journal write.
+      probe.setEnabled(false);
+      const afterOff = JSON.parse(dom.window.localStorage.getItem('xpsMasonryJournal') ?? '[]');
+      expect(afterOff).toHaveLength(1);
+      await new Promise((resolve) => setTimeout(resolve, 320));
+      probe.setEnabled(true);
+      probe.endPass(0, snapshot([{ key:'post:1' }, { key:'post:2' }], 1));
+      expect(probe.journal().at(-1)).toMatchObject({ itemCount:2, measuredCount:1, columnsCleared:3 });
+      await new Promise((resolve) => setTimeout(resolve, 320));
+      const persisted = JSON.parse(dom.window.localStorage.getItem('xpsMasonryJournal') ?? '[]');
+      expect(persisted.length).toBeGreaterThanOrEqual(2);
+      expect(persisted.at(-1)).toMatchObject({ itemCount:2, measuredCount:1 });
+    } finally {
+      probe?.setEnabled(false);
+      delete globalThis.__xpsLayoutDebug;
+      for (const [k, v] of saved) { if (v === undefined) delete globalThis[k]; else globalThis[k] = v; }
+      dom.window.close();
+    }
   });
 });

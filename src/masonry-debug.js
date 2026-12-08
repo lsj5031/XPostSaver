@@ -49,7 +49,7 @@ const MAX_LABELS = 120;
  *   items: Array<{ key: string | symbol }>,
  *   layout: { positions: Array<{ top: number, left: number, width: number }>,
  *     heights: number[], columns?: Array<number | undefined>, cleared?: number },
- *   width: number, columns: number, cardWidth: number,
+ *   width: number, columns: number, cardWidth: number, measuredCount?: number,
  * }} PassSnapshot
  */
 
@@ -121,38 +121,42 @@ export function moveSummary(previous, next, limit = MAX_MOVED) {
 /**
  * Vertical holes inside a column, plus holes above a column's first item.
  * A hole is the space between one item's bottom and the next item's top;
- * the normal 12px masonry gap is below the threshold.
+ * the normal 12px masonry gap is below the threshold. A full-width band
+ * levels every column to its bottom edge by design, so it resets every
+ * column's baseline: the space above or below it is the band, not a hole.
  * @param {{ positions: Array<{ top: number, left: number, width: number }>,
  *   heights: number[], columns?: Array<number | undefined> }} layout
  * @param {number} [threshold]
+ * @param {number} [containerWidth] feed width; inferred from the widest
+ *   right edge when omitted (a single column then has no bands)
  * @returns {GapInfo[]}
  */
-export function detectGaps(layout, threshold = GAP_THRESHOLD) {
-  /** @type {Map<number, number[]>} */
-  const groups = new Map();
-  layout.positions.forEach((position, index) => {
-    const group = groups.get(position.left) ?? [];
-    group.push(index);
-    groups.set(position.left, group);
-  });
+export function detectGaps(layout, threshold = GAP_THRESHOLD, containerWidth) {
+  const feedWidth = containerWidth ??
+    layout.positions.reduce((right, p) => Math.max(right, p.left + p.width), 0);
+  const multiColumn = layout.positions.some((p) => p.left > 0 && p.width < feedWidth);
+  /** @type {Map<number, number>} */
+  const bottoms = new Map();
+  let resetBottom = 0;
   /** @type {GapInfo[]} */
   const gaps = [];
-  for (const indices of groups.values()) {
-    indices.sort((a, b) => layout.positions[a].top - layout.positions[b].top);
-    let bottom = 0;
-    for (const index of indices) {
-      const position = layout.positions[index];
-      const height = layout.heights[index] ?? 0;
-      const hole = position.top - bottom;
-      if (hole > threshold) {
-        const column = layout.columns?.[index];
-        gaps.push({ column: typeof column === 'number' ? column : null,
-          top: Math.round(bottom), height: Math.round(hole),
-          left: Math.round(position.left), width: Math.round(position.width) });
-      }
-      bottom = Math.max(bottom, position.top + height);
+  layout.positions.forEach((position, index) => {
+    const height = layout.heights[index] ?? 0;
+    if (multiColumn && position.left === 0 && position.width >= feedWidth) {
+      resetBottom = position.top + height;
+      for (const left of bottoms.keys()) bottoms.set(left, resetBottom);
+      return;
     }
-  }
+    const bottom = bottoms.get(position.left) ?? resetBottom;
+    const hole = position.top - bottom;
+    if (hole > threshold) {
+      const column = layout.columns?.[index];
+      gaps.push({ column: typeof column === 'number' ? column : null,
+        top: Math.round(bottom), height: Math.round(hole),
+        left: Math.round(position.left), width: Math.round(position.width) });
+    }
+    bottoms.set(position.left, Math.max(bottom, position.top + height));
+  });
   gaps.sort((a, b) => b.height - a.height);
   return gaps.slice(0, MAX_GAPS);
 }
@@ -242,8 +246,10 @@ export function createMasonryDebug() {
   }
 
   function flush() {
-    if (!on) return;
+    // Always clear the pending timer first: returning on !on with a stale
+    // non-zero writeTimer would wedge persist() for the rest of the page.
     writeTimer = 0;
+    if (!on) return;
     try { localStorage.setItem(JOURNAL_KEY, JSON.stringify(entries)); } catch { /* quota or private mode */ }
   }
 
@@ -391,10 +397,13 @@ export function createMasonryDebug() {
   }
 
   function setEnabled(value) {
+    // Flush while still on, so toggling off persists the pending journal
+    // instead of dropping it (and never leaves a stale writeTimer behind).
+    if (!value) flush();
     on = value;
     if (on) load();
     try { localStorage.setItem(DEBUG_KEY, on ? '1' : '0'); } catch { /* ignore */ }
-    if (!on) { teardown(); flush(); return; }
+    if (!on) { teardown(); return; }
     ensureOverlay();
     scheduleDraw();
   }
@@ -456,13 +465,13 @@ export function createMasonryDebug() {
           reason: signals.reasons[0], also: signals.reasons.slice(1),
           ms: started ? Math.max(0, nowMs() - started) : 0,
           columns: snapshot.columns, width: Math.round(snapshot.width), itemCount: snapshot.items.length,
-          measuredCount: heights.size,
+          measuredCount: snapshot.measuredCount ?? heights.size,
           added: signals.added, removed: signals.removed,
           movedCount: moves.count, moved: moves.moved,
           placed: snapshot.layout.positions.length,
           columnsCleared: snapshot.layout.cleared ?? 0,
           heightChanges: { count: heightChanges.length, items: heightChanges.slice(0, 8) },
-          promoted, gaps: detectGaps(snapshot.layout),
+          promoted, gaps: detectGaps(snapshot.layout, GAP_THRESHOLD, snapshot.width),
           thrash: { gapMs, burst, manyMoved: moves.count > THRASH_MOVED_ITEMS },
         };
         lastEntry = entry;
