@@ -20,10 +20,12 @@ describe('standalone masonry', () => {
     const dom = new JSDOM(`<main><div data-testid="tweet"><article role="article"><article role="article">quote</article></article></div><article role="article">second</article></main>`);
     expect(outerPosts(dom.window.document.querySelector('main'))).toHaveLength(2);
   });
-  it('keeps later rows below a zero-height barrier instead of above it', () => {
+  it('does not level columns for a zero-height barrier', () => {
     const result = masonryPositions([100, 250, 0, 90], 2, 652, 12, new Set([2]));
     expect(result.positions[2]).toEqual({ top: 262, left: 0, width: 652 });
-    expect(result.positions[3]).toEqual({ top: 262, left: 0, width: 320 });
+    // No leveling: the next card packs at its own column's bottom (100+12),
+    // not at the invisible band's edge 262, which left a blank in column 0.
+    expect(result.positions[3]).toEqual({ top: 112, left: 0, width: 320 });
   });
   it('puts loading rows after all columns without allocating blank grid cells', () => {
     const result = masonryPositions([100, 250, 0, 30, 90], 2, 652, 12, new Set([2, 3]));
