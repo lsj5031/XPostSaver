@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { createMasonryLayout, masonryColumnCount, masonryEntry, matchMasonryCells, masonryPositions, masonryWindow, outerPosts } from '../src/masonry.js';
+import { createCellIdentities, createMasonryLayout, isPromotedCell, masonryColumnCount, masonryEntry, matchMasonryCells, masonryPositions, masonryWindow, outerPosts } from '../src/masonry.js';
 
 describe('standalone masonry', () => {
   it('keeps the Auto width thresholds and caps only when a limit is selected', () => {
@@ -20,11 +20,45 @@ describe('standalone masonry', () => {
     const dom = new JSDOM(`<main><div data-testid="tweet"><article role="article"><article role="article">quote</article></article></div><article role="article">second</article></main>`);
     expect(outerPosts(dom.window.document.querySelector('main'))).toHaveLength(2);
   });
+  it('keeps later rows below a zero-height barrier instead of above it', () => {
+    const result = masonryPositions([100, 250, 0, 90], 2, 652, 12, new Set([2]));
+    expect(result.positions[2]).toEqual({ top: 262, left: 0, width: 652 });
+    expect(result.positions[3]).toEqual({ top: 262, left: 0, width: 320 });
+  });
   it('puts loading rows after all columns without allocating blank grid cells', () => {
     const result = masonryPositions([100, 250, 0, 30, 90], 2, 652, 12, new Set([2, 3]));
     expect(result.positions[2]).toEqual({ top:262, left:0, width:652 });
     expect(result.positions[3]).toEqual({ top:262, left:0, width:652 });
     expect(result.positions[4]).toEqual({ top:304, left:0, width:320 });
+  });
+});
+
+describe('layout cell identity', () => {
+  it('gives a DOM cell one key that survives rounds and recycling', () => {
+    const dom = new JSDOM('<div id="a"></div><div id="b"></div>');
+    const { document } = dom.window;
+    const a = document.getElementById('a'), b = document.getElementById('b');
+    const ids = createCellIdentities();
+    const first = ids.keyFor(a, '');
+    expect(ids.keyFor(a, '')).toBe(first);
+    expect(ids.keyFor(b, '')).not.toBe(first);
+    // X reuses a wrapper for another post; the old measurement must not follow it.
+    expect(ids.keyFor(a, '999')).not.toBe(first);
+    expect(ids.keyFor(a, '999')).toBe(ids.keyFor(a, '999'));
+  });
+  it('recognizes promoted cards by their own markers, not by a missing article', () => {
+    const dom = new JSDOM(`<div id="ad"><article role="article">
+      <div data-testid="User-Name"><span>Brand</span><span>Promoted</span></div></article></div>
+      <div id="plain"><article role="article">
+      <div data-testid="User-Name"><span>Person</span><span>@person</span></div>
+      <div data-testid="tweetText">they promoted a new album</div></article></div>
+      <div id="wrapped" data-testid="placementTracking"></div>
+      <div id="loader"><div role="progressbar"></div></div>`);
+    const { document } = dom.window;
+    expect(isPromotedCell(document.getElementById('ad'))).toBe(true);
+    expect(isPromotedCell(document.getElementById('plain'))).toBe(false);
+    expect(isPromotedCell(document.getElementById('wrapped'))).toBe(true);
+    expect(isPromotedCell(document.getElementById('loader'))).toBe(false);
   });
 });
 
