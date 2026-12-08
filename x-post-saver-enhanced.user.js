@@ -1122,34 +1122,33 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     return { count, moved: moved.slice(0, limit) };
   }
   __name(moveSummary, "moveSummary");
-  function detectGaps(layout, threshold = GAP_THRESHOLD) {
-    const groups = /* @__PURE__ */ new Map();
-    layout.positions.forEach((position, index) => {
-      const group = groups.get(position.left) ?? [];
-      group.push(index);
-      groups.set(position.left, group);
-    });
+  function detectGaps(layout, threshold = GAP_THRESHOLD, containerWidth) {
+    const feedWidth = containerWidth ?? layout.positions.reduce((right, p) => Math.max(right, p.left + p.width), 0);
+    const multiColumn = layout.positions.some((p) => p.left > 0 && p.width < feedWidth);
+    const bottoms = /* @__PURE__ */ new Map();
+    let resetBottom = 0;
     const gaps = [];
-    for (const indices of groups.values()) {
-      indices.sort((a, b) => layout.positions[a].top - layout.positions[b].top);
-      let bottom = 0;
-      for (const index of indices) {
-        const position = layout.positions[index];
-        const height = layout.heights[index] ?? 0;
-        const hole = position.top - bottom;
-        if (hole > threshold) {
-          const column = layout.columns?.[index];
-          gaps.push({
-            column: typeof column === "number" ? column : null,
-            top: Math.round(bottom),
-            height: Math.round(hole),
-            left: Math.round(position.left),
-            width: Math.round(position.width)
-          });
-        }
-        bottom = Math.max(bottom, position.top + height);
+    layout.positions.forEach((position, index) => {
+      const height = layout.heights[index] ?? 0;
+      if (multiColumn && position.left === 0 && position.width >= feedWidth) {
+        resetBottom = position.top + height;
+        for (const left of bottoms.keys()) bottoms.set(left, resetBottom);
+        return;
       }
-    }
+      const bottom = bottoms.get(position.left) ?? resetBottom;
+      const hole = position.top - bottom;
+      if (hole > threshold) {
+        const column = layout.columns?.[index];
+        gaps.push({
+          column: typeof column === "number" ? column : null,
+          top: Math.round(bottom),
+          height: Math.round(hole),
+          left: Math.round(position.left),
+          width: Math.round(position.width)
+        });
+      }
+      bottoms.set(position.left, Math.max(bottom, position.top + height));
+    });
     gaps.sort((a, b) => b.height - a.height);
     return gaps.slice(0, MAX_GAPS);
   }
@@ -1245,8 +1244,8 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     }
     __name(load, "load");
     function flush() {
-      if (!on) return;
       writeTimer = 0;
+      if (!on) return;
       try {
         localStorage.setItem(JOURNAL_KEY, JSON.stringify(entries));
       } catch {
@@ -1405,6 +1404,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     }
     __name(draw, "draw");
     function setEnabled(value) {
+      if (!value) flush();
       on = value;
       if (on) load();
       try {
@@ -1413,7 +1413,6 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       }
       if (!on) {
         teardown();
-        flush();
         return;
       }
       ensureOverlay();
@@ -1472,7 +1471,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
             columns: snapshot.columns,
             width: Math.round(snapshot.width),
             itemCount: snapshot.items.length,
-            measuredCount: heights.size,
+            measuredCount: snapshot.measuredCount ?? heights.size,
             added: signals.added,
             removed: signals.removed,
             movedCount: moves.count,
@@ -1481,7 +1480,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
             columnsCleared: snapshot.layout.cleared ?? 0,
             heightChanges: { count: heightChanges.length, items: heightChanges.slice(0, 8) },
             promoted,
-            gaps: detectGaps(snapshot.layout),
+            gaps: detectGaps(snapshot.layout, GAP_THRESHOLD, snapshot.width),
             thrash: { gapMs, burst, manyMoved: moves.count > THRASH_MOVED_ITEMS }
           };
           lastEntry = entry;
@@ -1559,6 +1558,10 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         const key = `cell:${++minted}`;
         ids.set(node, { key, post });
         return key;
+      },
+      /** @param {Element} node */
+      peek(node) {
+        return ids.get(node)?.key;
       }
     };
   }
@@ -1587,9 +1590,15 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     const placements = /* @__PURE__ */ new Map(), measurements = /* @__PURE__ */ new Map();
     let count = 0, currentWidth = 0, cleared = 0;
     return {
+      // apply() calls update() twice per pass (provisional, then final after
+      // measuring), and a column-count change is consumed by the first call.
+      // `cleared` therefore accumulates across the pass and resets here,
+      // not in update(), or the final layout would always report 0.
+      beginPass() {
+        cleared = 0;
+      },
       update(items, width, columns = masonryColumnCount(width)) {
         currentWidth = width;
-        cleared = 0;
         if (columns !== count) {
           for (const placed of placements.values()) {
             if (placed.column !== void 0) cleared++;
@@ -1647,6 +1656,27 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         measurements.set(key, { height, width: measuredWidth, fullRow });
         while (measurements.size > 2e3) measurements.delete(measurements.keys().next().value);
         return changed;
+      },
+      // A cell first seen without a permalink is measured under its cell:<n>
+      // key; when the permalink resolves a round late the item becomes
+      // post:<id> and the measurement must follow, not fall back to 320px.
+      // Never overwrite an entry that already exists under the new key.
+      aliasKey(from, to) {
+        if (!from || from === to) return false;
+        let moved = false;
+        const measured = measurements.get(from);
+        if (measured && !measurements.has(to)) {
+          measurements.delete(from);
+          measurements.set(to, measured);
+          moved = true;
+        }
+        const placed = placements.get(from);
+        if (placed && !placements.has(to)) {
+          placements.delete(from);
+          placements.set(to, placed);
+          moved = true;
+        }
+        return moved;
       },
       hasMeasurement(key) {
         const measured = measurements.get(key), placed = placements.get(key);
@@ -2096,6 +2126,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       if (!Number.isFinite(width) || width <= 0) return;
       const columns = masonryColumnCount(width, maximumColumns);
       const cardWidth = masonryCardWidth(width, columns);
+      const keyAliases = [];
       const domCells = children.map((child) => {
         const posts = child.matches(POST) ? [child] : outerPosts(child);
         const post = posts[0];
@@ -2106,15 +2137,17 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
           child
         );
         const fullRow = !post && !promoted;
-        const item = {
-          key: id ? `post:${id}` : url || cellIds.keyFor(
-            /** @type {Element} */
-            child,
-            ""
-          ),
-          fullRow,
-          promoted
-        };
+        const knownKey = cellIds.peek(
+          /** @type {Element} */
+          child
+        );
+        const key = id ? `post:${id}` : url || cellIds.keyFor(
+          /** @type {Element} */
+          child,
+          ""
+        );
+        if (knownKey && knownKey !== key && knownKey.startsWith("cell:")) keyAliases.push([knownKey, key]);
+        const item = { key, fullRow, promoted };
         return { child, item, id, post: !!post, postCount: posts.length, fullRow, promoted };
       });
       let rendered = bridge?.rendered;
@@ -2153,7 +2186,14 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
           if (committed && !used.has(committed.key)) item = committed;
           if (!item && Number.isFinite(offset)) item = rendered.find((item2) => !used.has(item2.key) && nativeTop(item2.entry) === offset);
           if (!item) item = rendered.find((item2) => !used.has(item2.key));
-          if (!item) item = { key: cellIds.keyFor(child, cell.id || ""), entry: null, height: 320 };
+          if (!item) {
+            const previousKey = cellIds.peek(child);
+            const freshKey = cellIds.keyFor(child, cell.id || "");
+            if (previousKey && previousKey !== freshKey && previousKey.startsWith("cell:")) {
+              keyAliases.push([previousKey, freshKey]);
+            }
+            item = { key: freshKey, entry: null, height: 320 };
+          }
           used.add(item.key);
           cellGeometry.set(child, { key: item.key, signature, paintedKey: previous?.paintedKey });
           return { ...cell, item };
@@ -2170,6 +2210,8 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         container.classList.add("xps-masonry-container");
         document.dispatchEvent(new Event("xps-masonry-change"));
       }
+      renderer.beginPass();
+      for (const [from, to] of keyAliases) renderer.aliasKey(from, to);
       const provisional = renderer.update(items, width, columns);
       const mounted = new Map(cells.map((cell) => [cell.item?.key, cell.child]));
       let anchor = null;
@@ -2236,7 +2278,16 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       if (layoutChanged) document.dispatchEvent(new Event("xps-masonry-change"));
       if (bridge) bridge.geometry = geometry;
       if (bridge && (geometryChanged || bridge.geometryDirty)) refresh(bridge.scroller);
-      probe.endPass(probeStarted, { container, cells, items, layout, width, columns, cardWidth });
+      probe.endPass(probeStarted, {
+        container,
+        cells,
+        items,
+        layout,
+        width,
+        columns,
+        cardWidth,
+        measuredCount: items.filter((item) => item?.key !== void 0 && renderer.hasMeasurement(item.key)).length
+      });
       checkNearEnd(container);
     }
     __name(apply, "apply");
@@ -2270,7 +2321,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         apply();
         return;
       }
-      if (records.some((r) => r.type === "attributes" && r.target instanceof Element && r.target.closest('[data-testid="primaryColumn"]') || [...r.addedNodes, ...r.removedNodes].some((n) => n instanceof Element && !n.closest("#xps-masonry-keys, #xps-panel, .xps-save-btn, .xps-fact-btn") && !n.matches(".xps-nav-toggle, #xps-masonry-keys")))) wake();
+      if (records.some((r) => r.type === "attributes" && r.target instanceof Element && r.target.closest('[data-testid="primaryColumn"]') || [...r.addedNodes, ...r.removedNodes].some((n) => n instanceof Element && !n.closest("#xps-masonry-keys, #xps-panel, #xps-layout-probe, .xps-save-btn, .xps-fact-btn") && !n.matches(".xps-nav-toggle, #xps-masonry-keys, #xps-layout-probe")))) wake();
     }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["href"] });
     document.addEventListener("xps-navigation-change", () => {
       if (!active || active.clientWidth === containerWidth) return;
