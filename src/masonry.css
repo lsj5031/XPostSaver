@@ -22,6 +22,8 @@
   box-sizing: border-box !important;
   min-width: 0 !important;
 }
+/* The inline "Who to follow" module is not a card: hide it and give its band no height. */
+.xps-masonry-container > .xps-masonry-skip { display: none !important; }
 .xps-masonry-item img, .xps-masonry-item video { max-width: 100%; }
 .xps-masonry-item :is(article[role="article"], [data-testid="tweet"]) {
   max-width: 100% !important;
