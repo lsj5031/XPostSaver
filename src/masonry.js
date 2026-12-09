@@ -63,15 +63,32 @@ export function isPromotedCell(cell) {
 // X renders the inline "Who to follow" module as a run of timeline cells: a
 // labelled heading, the suggested-account rows, then a "Show more" footer. The
 // sidebar copy is already hidden with the sidebar column, so only the module
-// inside the primary column is removed. It has no stable own marker on every
-// build, so the heading/aria label is the fallback.
+// inside the primary column is removed. A `data-testid` on the module is the
+// primary signal; the heading/aria label is the fallback for builds that carry
+// none. No marker in this list is confirmed against live DOM yet, so both paths
+// stay.
 const SUGGEST_MARKER = '[data-testid="whoToFollow"], [data-testid="suggestedUsers"]';
 const SUGGEST_HEADING = '[role="heading"], h1, h2, h3, h4, h5, h6';
-const SUGGEST_LABEL = /^(?:who to follow|people to follow|suggested (?:accounts|for you)|推荐关注|关注推荐|你可能认识的人)$/i;
-const SUGGEST_ACTION = /^(?:show more|show \d+ more|查看更多|显示更多)$/i;
+// The module's heading and footer, from X's own UI strings (each language's
+// own wording, not a translation of this comment).
+const SUGGEST_LABEL = /^(?:who to follow|people to follow|suggested (?:accounts|for you)|推荐关注|关注推荐|你可能认识的人|a qui[eé]n seguir|personas a seguir|cuentas sugeridas|sugerencias para ti|quem seguir|pessoas para seguir|contas sugeridas|qui suivre|suggestions pour vous|wem folgen|vorgeschlagene konten)$/i;
+const SUGGEST_ACTION = /^(?:show more|show \d+ more|查看更多|显示更多|mostrar m[aá]s|ver m[aá]s|mostrar mais|ver mais|afficher plus|voir plus|mehr anzeigen)$/i;
+// A loading row is the one post-less cell that must stay on screen, so it can
+// never count as a module cell.
+const SUGGEST_LOADING = '[role="progressbar"], [data-testid="loader"]';
 
 const cellText = (node) => (node.textContent ?? '').replace(/\s+/g, ' ').trim();
 const mentionLabel = (value) => SUGGEST_LABEL.test(String(value ?? '').trim());
+
+// A cell that holds neither a post nor text of its own: a spacer, a hairline or
+// an empty placeholder. It can sit inside the module, so it must not end the
+// scan, and it is never a post.
+function isSuggestionInert(node) {
+  if (!node || typeof node.querySelector !== 'function') return false;
+  if (node.querySelector(SUGGEST_LOADING)) return false;
+  if (node.querySelector('[data-testid="UserCell"]')) return false;
+  return cellText(node) === '';
+}
 
 /** @param {Element} cell */
 export function isSuggestionCell(cell) {
@@ -98,19 +115,45 @@ export function isSuggestionRow(node) {
   return text.length > 0 && text.length <= 40 && SUGGEST_ACTION.test(text);
 }
 
-// The heading cell and every suggested-account/footer cell that follows it,
-// stopping at the next post. @param {Array<{node: Element, post: boolean}>} cells
+// The module's cells: the heading, the suggested-account/footer cells after it,
+// and the inert cells between them, stopping at the first real post.
+// @param {Array<{node: Element, post: boolean}>} cells
 /** @returns {Set<Element>} */
 export function suggestionRun(cells) {
   const hidden = new Set();
+  const row = (cell) => !cell.post && isSuggestionRow(cell.node);
+  const inert = (cell) => !cell.post && !isSuggestionRow(cell.node) && isSuggestionInert(cell.node);
+  // 1. Heading-anchored module. An inert cell is stepped over, not treated as
+  // the end: stopping there hid two cells of five and left the rest under a
+  // hidden heading, which looks worse than hiding nothing.
   cells.forEach((cell, i) => {
     if (cell.post || !isSuggestionCell(cell.node)) return;
     hidden.add(cell.node);
     for (let j = i + 1; j < cells.length; j++) {
-      if (cells[j].post || !isSuggestionRow(cells[j].node)) break;
-      hidden.add(cells[j].node);
+      if (cells[j].post) break;
+      if (row(cells[j])) { hidden.add(cells[j].node); continue; }
+      if (inert(cells[j])) continue;
+      break;
     }
   });
+  // 2. Rows-only window. The bridge unmounts the cells a fast scroll leaves
+  // behind, so the heading can go while its rows stay, and they came back as
+  // full-width bands. A feed container exists only where posts live, so a page
+  // that is all UserCells (/i/connect_people) is never scanned: the engine
+  // finds no container there. Remembering skipped native keys would be less
+  // safe: a recycled key would hide an unrelated post for the rest of the
+  // session. A group of rows is hidden only with the inert cells inside it.
+  let group = [];
+  const flush = () => {
+    if (group.some(row)) for (const cell of group) hidden.add(cell.node);
+    group = [];
+  };
+  for (const cell of cells) {
+    if (cell.post || isSuggestionCell(cell.node)) flush();
+    else if (row(cell) || inert(cell)) group.push(cell);
+    else flush();
+  }
+  flush();
   return hidden;
 }
 
@@ -140,7 +183,9 @@ export function masonryPositions(heights, columns, width, gap = 12, fullRows = n
   const placed = [];
   const cardWidth = masonryCardWidth(width, columns, gap);
   const positions = heights.map((height, index) => {
-    if (boundaries.has(index)) bottoms.fill(Math.max(...bottoms));
+    // A zero-height band levels nothing (see the fullRows branch below). A run
+    // boundary that lands on such a band pushed the next post far down.
+    if (boundaries.has(index) && height) bottoms.fill(Math.max(...bottoms));
     if (fullRows.has(index)) {
       const top = Math.max(...bottoms);
       // A band with height levels every column below it. A zero-height band
@@ -190,9 +235,13 @@ export function createMasonryLayout() {
       const fullRows = new Set(), boundaries = new Set();
       const heights = items.map((item, i) => {
         if (measurements.get(item.key)?.fullRow ?? placements.get(item.key)?.fullRow ?? item.fullRow) fullRows.add(i);
-        const placed = placements.get(item.key);
-        if (placed?.boundary) boundaries.add(i);
-        return measurements.get(item.key)?.height ?? (placed?.committed ? placed.height : undefined) ?? item.height ?? 320;
+        return measurements.get(item.key)?.height ?? (placements.get(item.key)?.committed ?
+          placements.get(item.key)?.height : undefined) ?? item.height ?? 320;
+      });
+      items.forEach((item, i) => {
+        // A skipped module cell is measured at zero height. It cannot start a
+        // packed run, so it must not be a boundary either.
+        if (placements.get(item.key)?.boundary && heights[i]) boundaries.add(i);
       });
       const layout = masonryPositions(heights, columns, width, 12, fullRows,
         items.map((item) => placements.get(item.key)?.column), boundaries);
@@ -660,12 +709,16 @@ export function initMasonry({ read, write, permalink }) {
     /** @type {Array<[string, string]>} */
     const keyAliases = [];
     const probeOn = probe.on();
+    // One post scan per child, shared by the module scan and the cell list.
+    /** @type {Map<Element, Element[]>} */
+    const postsOf = new Map(children.map((child) =>
+      [child, child.matches(POST) ? [child] : outerPosts(child)]));
     // Unwanted timeline modules leave the cell list before identity, layout or
     // measurement sees them, so a re-render or scroll re-scan removes them again.
     const skip = suggestionRun(children.map((child) => ({
-      node: child, post: child.matches(POST) || outerPosts(child).length > 0 })));
+      node: child, post: (postsOf.get(child) ?? []).length > 0 })));
     const domCells = children.map((child) => {
-      const posts = child.matches(POST) ? [child] : outerPosts(child);
+      const posts = postsOf.get(child) ?? [];
       const post = posts[0];
       const url = post && permalink(post);
       const id = url && /\/status\/(\d+)/.exec(url)?.[1];
@@ -768,7 +821,8 @@ export function initMasonry({ read, write, permalink }) {
     const feedTop = container.getBoundingClientRect().top;
     for (let i = 0; bridge && i < items.length; i++) {
       const item = items[i];
-      if (!mounted.has(item.key)) continue;
+      // A skipped module cell is gone from the page: it must not open a run.
+      if (item.skip || !mounted.has(item.key)) continue;
       if (i && !renderer.hasMeasurement(item.key) && !renderer.hasMeasurement(items[i - 1].key) &&
           !mounted.has(items[i - 1].key)) renderer.startRun(item.key);
       // Prefer a surviving painted cell, not a request-time scroll position.
