@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.13
+
+- Hide the inline composer in masonry view for real: it sits in its own
+  section above the timeline list, outside the container whose cells are
+  scanned, so that section is now hidden directly while the composer is
+  empty. A draft, attachment or poll still keeps it on screen.
+
 ## 0.6.12
 
 - Fix the post shortcuts staying dead after clicking parts of the page:
