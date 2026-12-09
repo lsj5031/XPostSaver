@@ -600,6 +600,27 @@ describe.each([['source', source], ['generated userscript', bundle]])('%s backgr
     expect(open).not.toHaveBeenCalled();
   });
 
+  it('ignores a modal root that is mounted but hidden', async () => {
+    const { document, key, open } = setup(post('123', bar) +
+      '<div role="dialog" aria-modal="true" style="display:none"><button>Close</button></div>');
+    await vi.waitFor(() => expect(document.querySelector('.xps-save-btn')).not.toBeNull());
+    document.querySelector('article').getBoundingClientRect = () =>
+      ({ top:0, bottom:200, left:0, right:600, width:600, height:200 });
+    expect(key().defaultPrevented).toBe(true);
+    expect(open).toHaveBeenCalledWith('https://x.com/person/status/123', expect.any(Object));
+  });
+
+  it('opens the last clicked post after focus moves off it', async () => {
+    const { document, key, open, articles } = navigation();
+    await vi.waitFor(() => expect(document.querySelector('.xps-save-btn')).not.toBeNull());
+    const button = articles[2].querySelector('button');
+    button.focus();
+    button.dispatchEvent(new window.MouseEvent('click', { bubbles:true, cancelable:true }));
+    button.blur();
+    expect(key().defaultPrevented).toBe(true);
+    expect(open).toHaveBeenCalledWith('https://x.com/person/status/333', expect.any(Object));
+  });
+
   it('shows a useful missing-API error without intercepting the key when unavailable', () => {
     const { document, key, open } = setup();
     delete window.GM_openInTab;

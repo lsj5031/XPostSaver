@@ -39,7 +39,7 @@ import { initMasonryNavigation } from './masonry-navigation.js';
 import { initMasonry, MASONRY_COLUMN_LIMITS } from './masonry.js';
 import { initMasonryHints } from './masonry-hints.js';
 import hintsCss from './masonry-hints.css';
-import { isShortcutControl, isNativeShortcutSequence } from './keyboard.js';
+import { isShortcutControl, isNativeShortcutSequence, hasOpenModal } from './keyboard.js';
 
 const STORAGE_KEY = 'xSavedPosts';
 const STORAGE_SYNC_KEY = 'xpsSync';
@@ -1001,6 +1001,29 @@ function firstPostInView() {
   return postsInView().visible[0] ?? null;
 }
 
+/** @type {Element|null} The last timeline post clicked anywhere on the page. */
+let lastClickedPost = null;
+
+/** @param {MouseEvent} event */
+function rememberClickedPost(event) {
+  const target = event.target instanceof Element ? event.target : null;
+  const article = target?.closest('article');
+  if (!article || article.parentElement?.closest('article')) return;
+  lastClickedPost = article;
+}
+
+// The clicked post while it is still on screen, else null: a click can leave
+// focus on a control outside that post, and a shortcut pressed right after
+// should still mean the post just touched, not the top of the feed.
+function clickedPostInView() {
+  const article = lastClickedPost;
+  if (!article?.isConnected ||
+      article.closest('aside, [data-testid="sidebarColumn"], dialog, [role="dialog"], [role="alertdialog"]')) return null;
+  const rect = article.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0 || rect.bottom <= 0 || rect.top >= window.innerHeight) return null;
+  return getTweetPermalink(article, { ownOnly: true }) ? article : null;
+}
+
 /** @param {KeyboardEvent} event */
 function getFocusedShortcutPost(event) {
   // The only reason to stay out of the way is that the user is typing.
@@ -1033,7 +1056,7 @@ function onPageScrollShortcut(event) {
   if (event.target instanceof Element && event.target.closest(`#${UI.panelId} > .xps-panel-toggle, .xps-nav-header, .xps-nav-toggle`)) return;
   const controls = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="slider"], video, audio, dialog, [role="dialog"], [role="alertdialog"]';
   if ([event.target, document.activeElement].some((node) => node instanceof Element && node.closest(controls)) ||
-      document.querySelector('dialog[open], [aria-modal="true"]')) return;
+      hasOpenModal()) return;
 
   event.preventDefault();
   event.stopImmediatePropagation();
@@ -1052,7 +1075,7 @@ function onPostNavigationShortcut(event) {
   if (!['j', 'k'].includes(event.key) || event.shiftKey || event.ctrlKey || event.metaKey ||
       event.altKey || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
   if (isShortcutControl(event) ||
-      document.querySelector('dialog[open], [aria-modal="true"]')) return;
+      hasOpenModal()) return;
 
   const { candidates, visible, top } = postsInView();
   if (!visible.length) return;
@@ -1086,14 +1109,14 @@ function onPostShortcut(event) {
   if (!['w', 'v', 'c'].includes(key) || event.shiftKey || event.ctrlKey || event.metaKey ||
       event.altKey || event.isComposing || event.keyCode === 229 || event.repeat || event.defaultPrevented) return;
   if (isShortcutControl(event) ||
-      document.querySelector('dialog[open], [aria-modal="true"]')) return;
+      hasOpenModal()) return;
   // The open navigation drawer owns the keys pressed on it. It is a 280px
   // column, so it does not hide the feed: shortcuts elsewhere still work.
   if ([event.target, document.activeElement].some((node) =>
     node instanceof Element && node.closest('.xps-nav-open'))) return;
   // A control that owns no post (our panel, the tray, a page link) is not a
   // reason to drop the key: use the post in view. j/k keep their own rule.
-  const article = getFocusedShortcutPost(event) ?? firstPostInView();
+  const article = getFocusedShortcutPost(event) ?? clickedPostInView() ?? firstPostInView();
   if (!article) return;
 
   if (!background) {
@@ -1857,6 +1880,7 @@ function init() {
   document.addEventListener('keydown', onPageScrollShortcut, true);
   document.addEventListener('keydown', onPostNavigationShortcut, true);
   document.addEventListener('keydown', onPostShortcut, true);
+  document.addEventListener('click', rememberClickedPost, true);
 
   scheduleScan(document);
   maybeWarnStorageLimit();

@@ -1,4 +1,4 @@
-import { isNativeShortcutSequence, isShortcutControl } from './keyboard.js';
+import { isNativeShortcutSequence, isShortcutControl, isEffectivelyVisible } from './keyboard.js';
 import { canonicalizeStatusUrl } from './utils.js';
 
 const KEYS = '1234567890deqyz';
@@ -72,7 +72,7 @@ export function initMasonryHints({ eligible, openBackground }) {
   function blocked() {
     return document.hidden || /\/status\/\d+(?:\/|$)/.test(location.pathname) ||
       document.querySelector('.xps-nav-open,.xopt-status-detail') ||
-      [...document.querySelectorAll(MODAL)].some((el) => el.checkVisibility({ visibilityProperty:true }));
+      [...document.querySelectorAll(MODAL)].some((el) => isEffectivelyVisible(el));
   }
   function hit(card, x, y) {
     const element = document.elementFromPoint(x, y);
@@ -193,9 +193,7 @@ export function initMasonryHints({ eligible, openBackground }) {
   document.addEventListener('keydown', (event) => {
     if (isNativeShortcutSequence(event) || event.key.length !== 1 || !KEYS.includes(event.key) ||
         event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 ||
-        event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || isShortcutControl(event) ||
-        [event.target, document.activeElement].some((n) => n instanceof Element &&
-          n.closest('nav,[role="navigation"],header[role="banner"],.xps-nav-toggle'))) return;
+        event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || isShortcutControl(event)) return;
     const slot = [...assigned.values()].find((a) => a.key === event.key);
     if (!slot) return;
     const { card, cell, badge, url } = slot;

@@ -2514,6 +2514,18 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     return [event.target, document.activeElement, ...event.composedPath?.() || []].some((node) => node instanceof Element && node.closest(SHORTCUT_CONTROLS));
   }
   __name(isShortcutControl, "isShortcutControl");
+  function isEffectivelyVisible(element) {
+    for (let node = element; node instanceof Element; node = node.parentElement) {
+      const style = window.getComputedStyle(node);
+      if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") return false;
+    }
+    return true;
+  }
+  __name(isEffectivelyVisible, "isEffectivelyVisible");
+  function hasOpenModal() {
+    return [...document.querySelectorAll('dialog[open], [aria-modal="true"]')].some((element) => isEffectivelyVisible(element));
+  }
+  __name(hasOpenModal, "hasOpenModal");
   var prefixUntil = 0;
   var prefixEvents = /* @__PURE__ */ new WeakMap();
   function isNativeShortcutSequence(event) {
@@ -2614,7 +2626,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       schedule();
     });
     function blocked() {
-      return document.hidden || /\/status\/\d+(?:\/|$)/.test(location.pathname) || document.querySelector(".xps-nav-open,.xopt-status-detail") || [...document.querySelectorAll(MODAL)].some((el) => el.checkVisibility({ visibilityProperty: true }));
+      return document.hidden || /\/status\/\d+(?:\/|$)/.test(location.pathname) || document.querySelector(".xps-nav-open,.xopt-status-detail") || [...document.querySelectorAll(MODAL)].some((el) => isEffectivelyVisible(el));
     }
     __name(blocked, "blocked");
     function hit(card, x, y) {
@@ -2736,7 +2748,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       if (records.some((r) => !source?.contains(r.target))) schedule();
     }).observe(document.body, { subtree: true, childList: true });
     document.addEventListener("keydown", (event) => {
-      if (isNativeShortcutSequence(event) || event.key.length !== 1 || !KEYS.includes(event.key) || event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || isShortcutControl(event) || [event.target, document.activeElement].some((n) => n instanceof Element && n.closest('nav,[role="navigation"],header[role="banner"],.xps-nav-toggle'))) return;
+      if (isNativeShortcutSequence(event) || event.key.length !== 1 || !KEYS.includes(event.key) || event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || isShortcutControl(event)) return;
       const slot = [...assigned.values()].find((a) => a.key === event.key);
       if (!slot) return;
       const { card, cell, badge, url } = slot;
@@ -3613,6 +3625,22 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     return postsInView().visible[0] ?? null;
   }
   __name(firstPostInView, "firstPostInView");
+  var lastClickedPost = null;
+  function rememberClickedPost(event) {
+    const target = event.target instanceof Element ? event.target : null;
+    const article = target?.closest("article");
+    if (!article || article.parentElement?.closest("article")) return;
+    lastClickedPost = article;
+  }
+  __name(rememberClickedPost, "rememberClickedPost");
+  function clickedPostInView() {
+    const article = lastClickedPost;
+    if (!article?.isConnected || article.closest('aside, [data-testid="sidebarColumn"], dialog, [role="dialog"], [role="alertdialog"]')) return null;
+    const rect = article.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0 || rect.bottom <= 0 || rect.top >= window.innerHeight) return null;
+    return getTweetPermalink(article, { ownOnly: true }) ? article : null;
+  }
+  __name(clickedPostInView, "clickedPostInView");
   function getFocusedShortcutPost(event) {
     if (isShortcutControl(event)) return;
     const focused = document.activeElement;
@@ -3634,7 +3662,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     if (event.key !== " " || event.ctrlKey || event.metaKey || event.altKey || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
     if (event.target instanceof Element && event.target.closest(`#${UI.panelId} > .xps-panel-toggle, .xps-nav-header, .xps-nav-toggle`)) return;
     const controls2 = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="slider"], video, audio, dialog, [role="dialog"], [role="alertdialog"]';
-    if ([event.target, document.activeElement].some((node) => node instanceof Element && node.closest(controls2)) || document.querySelector('dialog[open], [aria-modal="true"]')) return;
+    if ([event.target, document.activeElement].some((node) => node instanceof Element && node.closest(controls2)) || hasOpenModal()) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     if (event.repeat) return;
@@ -3648,7 +3676,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
   function onPostNavigationShortcut(event) {
     if (isNativeShortcutSequence(event)) return;
     if (!["j", "k"].includes(event.key) || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
-    if (isShortcutControl(event) || document.querySelector('dialog[open], [aria-modal="true"]')) return;
+    if (isShortcutControl(event) || hasOpenModal()) return;
     const { candidates, visible: visible2, top } = postsInView();
     if (!visible2.length) return;
     const focused = getFocusedShortcutPost(event);
@@ -3672,9 +3700,9 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     const key = event.key.toLowerCase();
     const background = key === "w";
     if (!["w", "v", "c"].includes(key) || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.isComposing || event.keyCode === 229 || event.repeat || event.defaultPrevented) return;
-    if (isShortcutControl(event) || document.querySelector('dialog[open], [aria-modal="true"]')) return;
+    if (isShortcutControl(event) || hasOpenModal()) return;
     if ([event.target, document.activeElement].some((node) => node instanceof Element && node.closest(".xps-nav-open"))) return;
-    const article = getFocusedShortcutPost(event) ?? firstPostInView();
+    const article = getFocusedShortcutPost(event) ?? clickedPostInView() ?? firstPostInView();
     if (!article) return;
     if (!background) {
       const selector = key === "v" ? "button.xps-save-btn" : "button.xps-fact-btn";
@@ -4296,6 +4324,7 @@ ${longform}`;
     document.addEventListener("keydown", onPageScrollShortcut, true);
     document.addEventListener("keydown", onPostNavigationShortcut, true);
     document.addEventListener("keydown", onPostShortcut, true);
+    document.addEventListener("click", rememberClickedPost, true);
     scheduleScan(document);
     maybeWarnStorageLimit();
     window.addEventListener("storage", (event) => {

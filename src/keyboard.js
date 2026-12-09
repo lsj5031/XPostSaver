@@ -6,6 +6,21 @@ export function isShortcutControl(event) {
     .some((node) => node instanceof Element && node.closest(SHORTCUT_CONTROLS));
 }
 
+// Whether an element is actually shown, not merely mounted: a modal root can
+// stay in the DOM while hidden, and presence alone kept every shortcut off.
+export function isEffectivelyVisible(element) {
+  for (let node = element; node instanceof Element; node = node.parentElement) {
+    const style = window.getComputedStyle(node);
+    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+  }
+  return true;
+}
+
+export function hasOpenModal() {
+  return [...document.querySelectorAll('dialog[open], [aria-modal="true"]')]
+    .some((element) => isEffectivelyVisible(element));
+}
+
 // Shared by all userscript handlers so native a+Space does not page the feed.
 // Cache per event: multiple handlers must observe one prefix transition, not consume it.
 let prefixUntil = 0;
