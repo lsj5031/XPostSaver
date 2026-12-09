@@ -86,7 +86,7 @@ describe('who to follow module', () => {
       <div id="b" data-testid="UserCell">B</div>
       <div id="more"><a href="/i/connect_people">Show more</a></div>
       <div id="post"><article role="article">next</article></div>
-      <div id="b2" data-testid="UserCell">C</div>`);
+      <div id="other">Trending now</div>`);
     expect([...suggestionRun(first.entries)].map((node) => node.id)).toEqual(['heading', 'a', 'b', 'more']);
     // A re-render brings a new module: the same scan still removes it.
     const again = cells(`<div id="heading"><h2 role="heading"><span>Who to follow</span></h2></div>
@@ -98,6 +98,55 @@ describe('who to follow module', () => {
     const result = masonryPositions([100, 250, 0, 90], 2, 652, 12, new Set([2]));
     expect(result.positions[2]).toEqual({ top:262, left:0, width:652 });
     expect(result.positions[3]).toEqual({ top:112, left:0, width:320 });
+  });
+  it('hides rows whose heading has left the bridge window', () => {
+    // Fast scroll: the viewport unmounts the heading cell, the rows stay.
+    const rows = cells(`<div id="a" data-testid="UserCell">A</div>
+      <div id="spacer"></div>
+      <div id="b" data-testid="UserCell">B</div>
+      <div id="post"><article role="article">next</article></div>
+      <div id="c" data-testid="UserCell">C</div>
+      <div id="loader"><div role="progressbar" aria-label="Loading"></div></div>`);
+    expect([...suggestionRun(rows.entries)].map((node) => node.id)).toEqual(['a', 'spacer', 'b', 'c']);
+    // A lone inert cell starts no run, and a loading row never joins one.
+    const quiet = cells(`<div id="empty"></div>
+      <div id="loader"><div role="progressbar"></div></div>`);
+    expect(suggestionRun(quiet.entries).size).toBe(0);
+  });
+  it('steps over an inert cell inside the module instead of ending at it', () => {
+    const mid = cells(`<div id="heading"><h2 role="heading"><span>Who to follow</span></h2></div>
+      <div id="a" data-testid="UserCell">A</div>
+      <div id="divider"><hr></div>
+      <div id="b" data-testid="UserCell">B</div>
+      <div id="more"><a href="/i/connect_people">Show more</a></div>
+      <div id="post"><article role="article">next</article></div>`);
+    expect([...suggestionRun(mid.entries)].map((node) => node.id).sort())
+      .toEqual(['a', 'b', 'divider', 'heading', 'more']);
+  });
+  it('does not let a zero-height skipped band level the columns', () => {
+    const banded = masonryPositions([100, 250, 0, 90], 2, 652, 12, new Set([2]), [], new Set([2]));
+    expect(banded.positions[3]).toEqual({ top:112, left:0, width:320 });
+    const state = createMasonryLayout();
+    const items = [
+      { key:'post:1', height:100 }, { key:'post:2', height:250 }, { key:'post:3', height:80 },
+      { key:'cell:module', height:0, fullRow:true }, { key:'post:4', height:90 },
+    ];
+    for (const item of items) state.measure(item.key, item.height, 1000, Boolean(item.fullRow), 3);
+    state.update(items, 1000, 3);
+    // A module cell that drops out of view must not open a packed run.
+    state.startRun('cell:module');
+    const after = state.update(items, 1000, 3);
+    expect(after.positions[4].top).toBe(92);
+  });
+  it('recognizes the module in other interface languages', () => {
+    const { nodes } = cells(`<div id="es"><h2 role="heading"><span>A quién seguir</span></h2></div>
+      <div id="es-more"><a href="/i/connect_people">Mostrar más</a></div>
+      <div id="pt"><h2 role="heading"><span>Quem seguir</span></h2></div>
+      <div id="fr"><h2 role="heading"><span>Qui suivre</span></h2></div>
+      <div id="post"><article role="article"><div data-testid="tweetText">A quién seguir en Madrid</div></article></div>`);
+    expect(nodes.map(isSuggestionCell)).toEqual([true, false, true, true, false]);
+    // The footer is a module row, not a heading.
+    expect([...suggestionRun([{ node:nodes[1], post:false }])].map((node) => node.id)).toEqual(['es-more']);
   });
 });
 
