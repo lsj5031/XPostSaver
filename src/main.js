@@ -1087,8 +1087,10 @@ function onPostShortcut(event) {
       event.altKey || event.isComposing || event.keyCode === 229 || event.repeat || event.defaultPrevented) return;
   if (isShortcutControl(event) ||
       document.querySelector('dialog[open], [aria-modal="true"]')) return;
-  // Our full-width navigation drawer covers the feed, so no post is in view.
-  if (document.querySelector('.xps-nav-open')) return;
+  // The open navigation drawer owns the keys pressed on it. It is a 280px
+  // column, so it does not hide the feed: shortcuts elsewhere still work.
+  if ([event.target, document.activeElement].some((node) =>
+    node instanceof Element && node.closest('.xps-nav-open'))) return;
   // A control that owns no post (our panel, the tray, a page link) is not a
   // reason to drop the key: use the post in view. j/k keep their own rule.
   const article = getFocusedShortcutPost(event) ?? firstPostInView();
