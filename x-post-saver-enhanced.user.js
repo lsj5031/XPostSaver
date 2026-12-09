@@ -3573,8 +3573,6 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     for (let outer = article.parentElement?.closest("article"); outer; outer = article.parentElement?.closest("article")) {
       article = outer;
     }
-    const dialog = focused.closest('dialog, [role="dialog"], [role="alertdialog"]');
-    if (dialog && !dialog.contains(article)) return;
     return article;
   }
   __name(getFocusedShortcutPost, "getFocusedShortcutPost");

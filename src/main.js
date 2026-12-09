@@ -997,8 +997,6 @@ function getFocusedShortcutPost(event) {
     outer = article.parentElement?.closest('article')) {
     article = outer;
   }
-  const dialog = focused.closest('dialog, [role="dialog"], [role="alertdialog"]');
-  if (dialog && !dialog.contains(article)) return;
   return article;
 }
 
