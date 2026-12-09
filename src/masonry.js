@@ -172,10 +172,14 @@ const COMPOSE_BOX = '[data-testid="tweetTextarea_0"], div[role="textbox"][conten
 // for a build that drops the testids (the compose page already lost them once),
 // and it is only read for a cell that holds no post.
 const COMPOSE_LABEL = /^(?:what'?s happening\??|what is happening\??|was ist los\??|¿qué está pasando\??|o que está acontecendo\??|quoi de neuf\??)$/i;
+// A media attachment or a poll is a draft with no text.
+const COMPOSE_MEDIA = '[data-testid="attachments"], [data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="poll"], [data-testid="composePoll"]';
 
 function isComposeWriting(node) {
   const active = node.ownerDocument?.activeElement;
   if (active && active !== node && node.contains(active)) return true;
+  // An attachment or a poll is a draft even with no text to read.
+  if (node.querySelector(COMPOSE_MEDIA)) return true;
   return [...node.querySelectorAll(COMPOSE_BOX)].some((box) =>
     // A textarea keeps its text in `.value`, and an emoji is an `<img alt>`:
     // `textContent` alone reads both as empty.

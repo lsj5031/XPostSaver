@@ -1629,9 +1629,11 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
   var COMPOSE_BUTTON = '[data-testid="tweetButtonInline"]';
   var COMPOSE_BOX = '[data-testid="tweetTextarea_0"], div[role="textbox"][contenteditable="true"], textarea[aria-label]';
   var COMPOSE_LABEL = /^(?:what'?s happening\??|what is happening\??|was ist los\??|¿qué está pasando\??|o que está acontecendo\??|quoi de neuf\??)$/i;
+  var COMPOSE_MEDIA = '[data-testid="attachments"], [data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="poll"], [data-testid="composePoll"]';
   function isComposeWriting(node) {
     const active = node.ownerDocument?.activeElement;
     if (active && active !== node && node.contains(active)) return true;
+    if (node.querySelector(COMPOSE_MEDIA)) return true;
     return [...node.querySelectorAll(COMPOSE_BOX)].some((box) => (
       // A textarea keeps its text in `.value`, and an emoji is an `<img alt>`:
       // `textContent` alone reads both as empty.

@@ -182,6 +182,11 @@ describe('inline composer cell', () => {
     area.querySelector('textarea').value = 'Half a draft';
     expect(isComposeCell(area)).toBe(false);
     expect(isComposeCell(emoji)).toBe(false);
+    const [media, poll] = nodes(`
+      <div data-testid="tweetTextarea_0" role="textbox"><div data-testid="attachments"></div></div>
+      <div data-testid="tweetTextarea_0" role="textbox"><div data-testid="poll"></div></div>`);
+    expect(isComposeCell(media)).toBe(false);
+    expect(isComposeCell(poll)).toBe(false);
     const box = focused.querySelector('[data-testid="tweetTextarea_0"]');
     box.setAttribute('tabindex', '0');
     box.focus();
