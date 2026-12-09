@@ -60,6 +60,60 @@ export function isPromotedCell(cell) {
   return false;
 }
 
+// X renders the inline "Who to follow" module as a run of timeline cells: a
+// labelled heading, the suggested-account rows, then a "Show more" footer. The
+// sidebar copy is already hidden with the sidebar column, so only the module
+// inside the primary column is removed. It has no stable own marker on every
+// build, so the heading/aria label is the fallback.
+const SUGGEST_MARKER = '[data-testid="whoToFollow"], [data-testid="suggestedUsers"]';
+const SUGGEST_HEADING = '[role="heading"], h1, h2, h3, h4, h5, h6';
+const SUGGEST_LABEL = /^(?:who to follow|people to follow|suggested (?:accounts|for you)|推荐关注|关注推荐|你可能认识的人)$/i;
+const SUGGEST_ACTION = /^(?:show more|show \d+ more|查看更多|显示更多)$/i;
+
+const cellText = (node) => (node.textContent ?? '').replace(/\s+/g, ' ').trim();
+const mentionLabel = (value) => SUGGEST_LABEL.test(String(value ?? '').trim());
+
+/** @param {Element} cell */
+export function isSuggestionCell(cell) {
+  if (!cell || typeof cell.querySelector !== 'function') return false;
+  if (typeof cell.matches === 'function' && cell.matches(SUGGEST_MARKER)) return true;
+  if (cell.querySelector(SUGGEST_MARKER)) return true;
+  // The module sometimes carries its own accessibility label.
+  for (const node of [cell, ...cell.querySelectorAll('[aria-label]')]) {
+    if (mentionLabel(node.getAttribute?.('aria-label'))) return true;
+  }
+  for (const heading of cell.querySelectorAll(SUGGEST_HEADING)) {
+    const text = cellText(heading);
+    if (text.length <= 40 && mentionLabel(text)) return true;
+  }
+  return false;
+}
+
+/** @param {Element} node */
+export function isSuggestionRow(node) {
+  if (!node || typeof node.querySelector !== 'function') return false;
+  if (typeof node.matches === 'function' && node.matches('[data-testid="UserCell"]')) return true;
+  if (node.querySelector('[data-testid="UserCell"]')) return true;
+  const text = cellText(node);
+  return text.length > 0 && text.length <= 40 && SUGGEST_ACTION.test(text);
+}
+
+// The heading cell and every suggested-account/footer cell that follows it,
+// stopping at the next post. @param {Array<{node: Element, post: boolean}>} cells
+/** @returns {Set<Element>} */
+export function suggestionRun(cells) {
+  const hidden = new Set();
+  cells.forEach((cell, i) => {
+    if (cell.post || !isSuggestionCell(cell.node)) return;
+    hidden.add(cell.node);
+    for (let j = i + 1; j < cells.length; j++) {
+      if (cells[j].post || !isSuggestionRow(cells[j].node)) break;
+      hidden.add(cells[j].node);
+    }
+  });
+  return hidden;
+}
+
 // A DOM cell keeps one identity for as long as it stays the same card. X reuses
 // wrappers and a permalink can arrive a round late, so an identity minted per
 // round (a fresh Symbol) filed this card's measurement under a key that no
@@ -371,7 +425,7 @@ export function initMasonry({ read, write, permalink }) {
   }
 
   function clearChild(child) {
-    child.classList.remove('xps-masonry-item');
+    child.classList.remove('xps-masonry-item', 'xps-masonry-skip');
     for (const name of ['--xps-card-x', '--xps-card-y', '--xps-card-width']) child.style.removeProperty(name);
   }
 
@@ -606,6 +660,10 @@ export function initMasonry({ read, write, permalink }) {
     /** @type {Array<[string, string]>} */
     const keyAliases = [];
     const probeOn = probe.on();
+    // Unwanted timeline modules leave the cell list before identity, layout or
+    // measurement sees them, so a re-render or scroll re-scan removes them again.
+    const skip = suggestionRun(children.map((child) => ({
+      node: child, post: child.matches(POST) || outerPosts(child).length > 0 })));
     const domCells = children.map((child) => {
       const posts = child.matches(POST) ? [child] : outerPosts(child);
       const post = posts[0];
@@ -617,7 +675,8 @@ export function initMasonry({ read, write, permalink }) {
       // only feeds probe labeling, so skip its selector scans when the
       // probe is off (the production default).
       const promoted = post && !probeOn ? false : isPromotedCell(/** @type {Element} */ (child));
-      const fullRow = !post && !promoted;
+      const skipped = skip.has(/** @type {Element} */ (child));
+      const fullRow = skipped || (!post && !promoted);
       // Match posts by own identity even if React has not committed the requested slice yet.
       // A permalink can arrive a round late: this node may already have been
       // measured under its cell:<n> key, so alias that key onto the resolved
@@ -625,8 +684,8 @@ export function initMasonry({ read, write, permalink }) {
       const knownKey = cellIds.peek(/** @type {Element} */ (child));
       const key = id ? `post:${id}` : url || cellIds.keyFor(/** @type {Element} */ (child), '');
       if (knownKey && knownKey !== key && knownKey.startsWith('cell:')) keyAliases.push([knownKey, key]);
-      const item = { key, fullRow, promoted };
-      return { child, item, id, post:!!post, postCount:posts.length, fullRow, promoted };
+      const item = { key, fullRow, promoted, skip:skipped };
+      return { child, item, id, post:!!post, postCount:posts.length, fullRow, promoted, skip:skipped };
     });
     let rendered = bridge?.rendered;
     const committedOffsets = new Map();
@@ -730,10 +789,12 @@ export function initMasonry({ read, write, permalink }) {
       layoutChanged = true;
     };
     const wanted = new Set();
-    cells.forEach(({ child, fullRow }) => {
+    cells.forEach(({ child, fullRow, skip }) => {
+      child.classList.toggle('xps-masonry-skip', Boolean(skip));
+      wanted.add(child);
+      if (skip) return;
       if (!child.classList.contains('xps-masonry-item')) child.classList.add('xps-masonry-item');
       positionStyle(child, '--xps-card-width', `${fullRow ? width : cardWidth}px`);
-      wanted.add(child);
     });
     for (const child of observed) if (!wanted.has(child)) {
       resize.unobserve(child);
@@ -741,8 +802,11 @@ export function initMasonry({ read, write, permalink }) {
       observed.delete(child);
     }
     for (const child of wanted) if (!observed.has(child)) { observed.add(child); resize.observe(child, { box:'border-box' }); }
-    cells.forEach(({ child, item, fullRow }) => {
+    cells.forEach(({ child, item, fullRow, skip }) => {
       if (!item) return;
+      // A removed module is display:none, so it reserves no space: measure it as
+      // a zero-height band instead of leaving the native height as a gap.
+      if (skip) { renderer.measure(item.key, 0, width, true, columns); return; }
       const rect = child.getBoundingClientRect();
       const height = Math.ceil(rect.height);
       if (Number.isFinite(height) && height >= 0) renderer.measure(item.key, height, width, fullRow, columns);
@@ -755,7 +819,8 @@ export function initMasonry({ read, write, permalink }) {
     const geometryChanged = bridge && (geometry.positions.length !== bridge.geometry.positions.length ||
       geometry.positions.some((p, i) => p.top !== bridge.geometry.positions[i].top || geometry.heights[i] !== bridge.geometry.heights[i]));
     const positions = new Map(items.map((item, i) => [item.key, layout.positions[i]]));
-    cells.forEach(({ child, item }) => {
+    cells.forEach(({ child, item, skip }) => {
+      if (skip) return;
       const position = item && positions.get(item.key);
       if (!position) return;
       cellGeometry.set(child, { ...cellGeometry.get(child), paintedKey:item.key });
