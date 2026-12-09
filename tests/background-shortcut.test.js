@@ -419,18 +419,68 @@ describe.each([['source', source], ['generated userscript', bundle]])('%s backgr
   });
 
   it('does not infer focus from hover, visibility, or an ambiguous cell', async () => {
-    const { document, key, open } = setup(`<div tabindex="0" data-testid="cellInnerDiv">${post('111', bar)}${post('222', bar)}</div><button id="outside">Outside</button>`);
+    const { document, key, open } = setup(`<header style="position:sticky;top:0">Header</header>
+      <div tabindex="0" data-testid="cellInnerDiv">${post('111', bar)}${post('222', bar)}</div>`);
     await vi.waitFor(() => expect(document.querySelectorAll('.xps-fact-btn')).toHaveLength(2));
-    const clicked = vi.fn();
-    document.querySelectorAll('.xps-save-btn, .xps-fact-btn').forEach((button) => button.addEventListener('click', clicked));
-    document.querySelector('article').dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true }));
-    for (const shortcut of shortcuts) expect(key(shortcut).defaultPrevented).toBe(false);
-    document.querySelector('#outside').focus();
-    for (const shortcut of shortcuts) expect(key(shortcut).defaultPrevented).toBe(false);
-    document.querySelector('[data-testid="cellInnerDiv"]').focus();
-    for (const shortcut of shortcuts) expect(key(shortcut).defaultPrevented).toBe(false);
+    const [first, second] = document.querySelectorAll('article');
+    const cell = document.querySelector('[data-testid="cellInnerDiv"]');
+    const place = (article, top, left = 0) => {
+      article.getBoundingClientRect = () => ({ top, bottom: top + 200, left, right: left + 600, width:600, height:200 });
+    };
+    document.querySelector('header').getBoundingClientRect = () =>
+      ({ top:0, bottom:60, left:0, right:600, width:600, height:60 });
+    place(first, 0); place(second, 220);
+
+    // Hover does not pick a post: the first post in view takes the key.
+    second.dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true }));
+    expect(key().defaultPrevented).toBe(true);
+    expect(open).toHaveBeenCalledExactlyOnceWith('https://x.com/person/status/111', expect.any(Object));
+
+    // A post under the sticky header is not in view.
+    first.getBoundingClientRect = () => ({ top:-150, bottom:50, left:0, right:600, width:600, height:200 });
+    expect(key().defaultPrevented).toBe(true);
+    expect(open).toHaveBeenLastCalledWith('https://x.com/person/status/222', expect.any(Object));
+
+    // Neither is a post outside the primary column.
+    place(first, 0, 1200);
+    expect(key().defaultPrevented).toBe(true);
+    expect(open).toHaveBeenLastCalledWith('https://x.com/person/status/222', expect.any(Object));
+    expect(open).toHaveBeenCalledTimes(3);
+
+    // With no post in view the key stays native.
+    place(first, -400); place(second, -400);
+    expect(key().defaultPrevented).toBe(false);
+    expect(open).toHaveBeenCalledTimes(3);
+
+    // An ambiguous cell is not guessed: the first post in view is used.
+    place(first, 0); place(second, 220);
+    cell.focus();
+    expect(document.activeElement).toBe(cell);
+    expect(key().defaultPrevented).toBe(true);
+    expect(open).toHaveBeenLastCalledWith('https://x.com/person/status/111', expect.any(Object));
+  });
+
+  it('leaves only the open navigation drawer to itself', async () => {
+    const { document, key, open } = setup(post('123', '<div data-testid="tweetText">Text</div>' + bar));
+    await vi.waitFor(() => expect(document.querySelector('.xps-save-btn')).not.toBeNull());
+    document.querySelector('article').getBoundingClientRect = () =>
+      ({ top:0, bottom:200, left:0, right:600, width:600, height:200 });
+    const drawer = document.createElement('header');
+    drawer.className = 'xps-nav-open';
+    const home = document.createElement('button');
+    home.textContent = 'Home';
+    drawer.append(home);
+    document.body.append(drawer);
+
+    // The drawer owns the keys pressed on it.
+    home.focus();
+    expect(key().defaultPrevented).toBe(false);
     expect(open).not.toHaveBeenCalled();
-    expect(clicked).not.toHaveBeenCalled();
+
+    // The 280px drawer does not hide the feed, so the shortcut still works.
+    document.querySelector('article').focus();
+    expect(key().defaultPrevented).toBe(true);
+    expect(open).toHaveBeenCalledExactlyOnceWith('https://x.com/person/status/123', expect.any(Object));
   });
 
   it.each([
