@@ -1097,7 +1097,8 @@ function onPostShortcut(event) {
   const background = key === 'w';
   if (!['w', 'v', 'c'].includes(key) || event.shiftKey || event.ctrlKey || event.metaKey ||
       event.altKey || event.isComposing || event.keyCode === 229 || event.repeat || event.defaultPrevented) return;
-  if (isShortcutControl(event)) return;
+  if (isShortcutControl(event) ||
+      document.querySelector('dialog[open], [aria-modal="true"]')) return;
   // Our full-width navigation drawer covers the feed, so no post is in view.
   if (document.querySelector('.xps-nav-open')) return;
   // A control that owns no post (our panel, the tray, a page link) is not a

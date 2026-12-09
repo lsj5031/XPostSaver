@@ -530,6 +530,20 @@ describe.each([['source', source], ['generated userscript', bundle]])('%s backgr
     expect(document.activeElement).toBe(document.body);
   });
 
+  it('leaves the shortcuts alone while a modal is open', async () => {
+    const { document, key, open } = setup(post('123', '<div data-testid="tweetText">Text</div>' + bar) +
+      '<div role="dialog" aria-modal="true"><button>Close</button></div>');
+    await vi.waitFor(() => expect(document.querySelector('.xps-save-btn')).not.toBeNull());
+    document.querySelector('article').getBoundingClientRect = () =>
+      ({ top:0, bottom:200, left:0, right:600, width:600, height:200 });
+    const clicked = vi.fn();
+    document.querySelectorAll('.xps-save-btn, .xps-fact-btn').forEach((button) => button.addEventListener('click', clicked));
+    document.querySelector('article').focus();
+    for (const shortcut of shortcuts) expect(key(shortcut).defaultPrevented).toBe(false);
+    expect(clicked).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it('shows a useful missing-API error without intercepting the key when unavailable', () => {
     const { document, key, open } = setup();
     delete window.GM_openInTab;

@@ -3648,7 +3648,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     const key = event.key.toLowerCase();
     const background = key === "w";
     if (!["w", "v", "c"].includes(key) || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.isComposing || event.keyCode === 229 || event.repeat || event.defaultPrevented) return;
-    if (isShortcutControl(event)) return;
+    if (isShortcutControl(event) || document.querySelector('dialog[open], [aria-modal="true"]')) return;
     if (document.querySelector(".xps-nav-open")) return;
     const article = getFocusedShortcutPost(event) ?? firstPostInView();
     if (!article) return;
