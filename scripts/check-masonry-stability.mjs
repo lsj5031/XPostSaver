@@ -247,6 +247,46 @@ check('the Spanish module label is recognized', () => {
   return 'heading and footer recognized';
 });
 
+check('the inline composer cell is recognized, and never a post', () => {
+  assert(typeof masonry.isComposeCell === 'function', 'isComposeCell is missing — the inline composer stays a full-row band');
+  const composer = cell(`<div data-testid="tweetTextarea_0" role="textbox" aria-label="What's happening?"></div>
+    <button data-testid="tweetButtonInline">Post</button>`);
+  assert(masonry.isComposeCell(composer), 'the composer cell is not recognized');
+  assert(!masonry.isComposeCell(plainPost), 'a normal post is treated as the composer');
+  const textOnly = cell(`<article role="article"><div data-testid="tweetText">What's happening? Post</div>
+    <button>Post</button></article>`);
+  assert(!masonry.isComposeCell(textOnly), 'a text-only post with a Post button is treated as the composer');
+  const dialog = cell('<div role="dialog"><div data-testid="tweetTextarea_0"></div></div>');
+  assert(!masonry.isComposeCell(dialog), 'the compose modal is treated as a feed cell');
+  return 'composer / post / modal classified';
+});
+
+check('a hidden composer leaves no band and no hole, and the posts move up', () => {
+  const composer = cell(`<div data-testid="tweetTextarea_0" role="textbox" aria-label="What's happening?"></div>`);
+  assert(masonry.isComposeCell(composer), 'the composer cell is not recognized');
+  const posts = [
+    { key: 'post:1', height: 100 }, { key: 'post:2', height: 250 },
+    { key: 'post:3', height: 80 }, { key: 'post:4', height: 90 },
+  ];
+  const withCell = place([{ key: 'cell:compose', height: 0, fullRow: true }, ...posts]);
+  const without = place(posts);
+  const band = withCell.positions[0];
+  assert(band.top === 0 && band.width === WIDTH, 'the composer band is not a zero-height full-row at the top');
+  assert(same(withCell.positions.slice(1), without.positions), 'the posts moved when the composer cell was hidden');
+  assert(withCell.height === without.height, 'the composer added feed height');
+  const holes = detectGaps(withCell, GAP + 1);
+  assert(holes.length === 0, `the composer left a hole: ${JSON.stringify(holes)}`);
+  return `${show(withCell)} same as without the cell`;
+});
+
+check('the composer stays while a post is being written', () => {
+  const draft = cell(`<div data-testid="tweetTextarea_0" role="textbox" aria-label="What's happening?">Half a draft</div>`);
+  assert(!masonry.isComposeCell(draft), 'a draft in the composer is hidden');
+  const empty = cell(`<div data-testid="tweetTextarea_0" role="textbox" aria-label="What's happening?"></div>`);
+  assert(masonry.isComposeCell(empty), 'the empty composer cell is kept');
+  return 'draft kept, empty cell hidden';
+});
+
 check('cell identity survives the round that produced it', () => {
   assert(typeof masonry.createCellIdentities === 'function',
     'createCellIdentities is missing — each round mints a fresh Symbol for unmatched cells');

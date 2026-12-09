@@ -1062,7 +1062,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
   __name(initMasonryNavigation, "initMasonryNavigation");
 
   // src/masonry.css
-  var masonry_default = '.xps-masonry-container {\n  display: block !important;\n  position: relative !important;\n  height: var(--xps-feed-height, auto) !important;\n  min-height: 0 !important;\n  padding: 0 !important;\n  overflow-anchor: none;\n}\n.xps-masonry-container > .xps-masonry-item {\n  position: absolute !important;\n  top: 0 !important;\n  left: 0 !important;\n  right: auto !important;\n  bottom: auto !important;\n  transform: translate(var(--xps-card-x, 0px), var(--xps-card-y, 0px)) !important;\n  width: var(--xps-card-width) !important;\n  max-width: var(--xps-card-width) !important;\n  height: auto !important;\n  min-height: 0 !important;\n  max-height: none !important;\n  margin: 0 !important;\n  box-sizing: border-box !important;\n  min-width: 0 !important;\n}\n/* The inline "Who to follow" module is not a card: hide it and give its band no height. */\n.xps-masonry-container > .xps-masonry-skip { display: none !important; }\n.xps-masonry-item img, .xps-masonry-item video { max-width: 100%; }\n.xps-masonry-item :is(article[role="article"], [data-testid="tweet"]) {\n  max-width: 100% !important;\n  box-sizing: border-box;\n}\n.xps-masonry-item > article, .xps-masonry-item > [data-testid="tweet"] {\n  width: 100% !important;\n  max-width: none !important;\n  box-sizing: border-box;\n}\n';
+  var masonry_default = '.xps-masonry-container {\n  display: block !important;\n  position: relative !important;\n  height: var(--xps-feed-height, auto) !important;\n  min-height: 0 !important;\n  padding: 0 !important;\n  overflow-anchor: none;\n}\n.xps-masonry-container > .xps-masonry-item {\n  position: absolute !important;\n  top: 0 !important;\n  left: 0 !important;\n  right: auto !important;\n  bottom: auto !important;\n  transform: translate(var(--xps-card-x, 0px), var(--xps-card-y, 0px)) !important;\n  width: var(--xps-card-width) !important;\n  max-width: var(--xps-card-width) !important;\n  height: auto !important;\n  min-height: 0 !important;\n  max-height: none !important;\n  margin: 0 !important;\n  box-sizing: border-box !important;\n  min-width: 0 !important;\n}\n/* The inline "Who to follow" module and the inline home composer are not\n   cards: hide them and give their bands no height. */\n.xps-masonry-container > .xps-masonry-skip { display: none !important; }\n.xps-masonry-item img, .xps-masonry-item video { max-width: 100%; }\n.xps-masonry-item :is(article[role="article"], [data-testid="tweet"]) {\n  max-width: 100% !important;\n  box-sizing: border-box;\n}\n.xps-masonry-item > article, .xps-masonry-item > [data-testid="tweet"] {\n  width: 100% !important;\n  max-width: none !important;\n  box-sizing: border-box;\n}\n';
 
   // src/masonry-debug.js
   var JOURNAL_KEY = "xpsMasonryJournal";
@@ -1626,6 +1626,42 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     return hidden;
   }
   __name(suggestionRun, "suggestionRun");
+  var COMPOSE_BUTTON = '[data-testid="tweetButtonInline"]';
+  var COMPOSE_BOX = '[data-testid="tweetTextarea_0"], div[role="textbox"][contenteditable="true"], textarea[aria-label]';
+  var COMPOSE_LABEL = /^(?:what'?s happening\??|what is happening\??|was ist los\??|¿qué está pasando\??|o que está acontecendo\??|quoi de neuf\??)$/i;
+  var COMPOSE_MEDIA = '[data-testid="attachments"], [data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="poll"], [data-testid="composePoll"]';
+  function isComposeWriting(node) {
+    const active = node.ownerDocument?.activeElement;
+    if (active && active !== node && node.contains(active)) return true;
+    if (node.querySelector(COMPOSE_MEDIA)) return true;
+    return [...node.querySelectorAll(COMPOSE_BOX)].some((box) => (
+      // A textarea keeps its text in `.value`, and an emoji is an `<img alt>`:
+      // `textContent` alone reads both as empty.
+      (typeof box.value === "string" ? box.value.trim() : cellText(box)) !== "" || box.querySelector("img") !== null
+    ));
+  }
+  __name(isComposeWriting, "isComposeWriting");
+  function isComposeCell(node) {
+    if (!node || typeof node.querySelector !== "function") return false;
+    if (typeof node.matches === "function" && node.matches(POST)) return false;
+    if (node.querySelector(POST)) return false;
+    if (typeof node.closest === "function" && node.closest('[role="dialog"]')) return false;
+    if (node.querySelector('[role="dialog"]')) return false;
+    if (isComposeWriting(node)) return false;
+    if (node.querySelector(COMPOSE_BUTTON)) return true;
+    for (const box of node.querySelectorAll(COMPOSE_BOX)) {
+      if (box.getAttribute("data-testid") === "tweetTextarea_0") return true;
+      if (COMPOSE_LABEL.test(String(box.getAttribute("aria-label") ?? "").trim())) return true;
+    }
+    return false;
+  }
+  __name(isComposeCell, "isComposeCell");
+  function composeCells(nodes) {
+    const hidden = /* @__PURE__ */ new Set();
+    for (const node of nodes) if (isComposeCell(node)) hidden.add(node);
+    return hidden;
+  }
+  __name(composeCells, "composeCells");
   function createCellIdentities() {
     const ids = /* @__PURE__ */ new WeakMap();
     let minted = 0;
@@ -2211,6 +2247,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         node: child,
         post: (postsOf.get(child) ?? []).length > 0
       })));
+      for (const child of composeCells(children)) skip.add(child);
       const domCells = children.map((child) => {
         const posts = postsOf.get(child) ?? [];
         const post = posts[0];
@@ -2433,6 +2470,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       else schedule();
     }, { passive: true });
     window.addEventListener("popstate", wake);
+    document.addEventListener("focusout", wake);
     window.setInterval(() => {
       if (lastRoute !== location.pathname + location.search || active && !active.isConnected) wake();
     }, 350);
