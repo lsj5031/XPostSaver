@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.12
+
+- Fix the post shortcuts staying dead after clicking parts of the page:
+  a hidden modal root no longer blocks **w**/**v**/**c**, focus left on
+  X's nav or header no longer blocks the masonry digit hints, and a
+  shortcut pressed after clicking a post acts on that post while it is
+  still in view.
+
 ## 0.6.11
 
 - Fix the inline composer staying visible in masonry view: the **Add poll**
