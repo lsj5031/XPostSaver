@@ -175,6 +175,13 @@ describe('inline composer cell', () => {
       ${composer()}
       ${composer()}`);
     expect(isComposeCell(draft)).toBe(false);
+    const [area, emoji] = nodes(`
+      <div><textarea aria-label="What's happening?"></textarea></div>
+      <div><div data-testid="tweetTextarea_0" role="textbox" contenteditable="true"><img alt="😀"></div></div>`);
+    // A real textarea draft lives in `.value`, not in its child text.
+    area.querySelector('textarea').value = 'Half a draft';
+    expect(isComposeCell(area)).toBe(false);
+    expect(isComposeCell(emoji)).toBe(false);
     const box = focused.querySelector('[data-testid="tweetTextarea_0"]');
     box.setAttribute('tabindex', '0');
     box.focus();

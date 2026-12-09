@@ -1632,7 +1632,11 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
   function isComposeWriting(node) {
     const active = node.ownerDocument?.activeElement;
     if (active && active !== node && node.contains(active)) return true;
-    return [...node.querySelectorAll(COMPOSE_BOX)].some((box) => cellText(box) !== "");
+    return [...node.querySelectorAll(COMPOSE_BOX)].some((box) => (
+      // A textarea keeps its text in `.value`, and an emoji is an `<img alt>`:
+      // `textContent` alone reads both as empty.
+      (typeof box.value === "string" ? box.value.trim() : cellText(box)) !== "" || box.querySelector("img") !== null
+    ));
   }
   __name(isComposeWriting, "isComposeWriting");
   function isComposeCell(node) {
