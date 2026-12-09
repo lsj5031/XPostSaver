@@ -2696,7 +2696,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       if (records.some((r) => !source?.contains(r.target))) schedule();
     }).observe(document.body, { subtree: true, childList: true });
     document.addEventListener("keydown", (event) => {
-      if (isNativeShortcutSequence(event) || event.key.length !== 1 || !KEYS.includes(event.key) || event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || isShortcutControl(event) || [event.target, document.activeElement].some((n) => n instanceof Element && n.closest('nav,[role="navigation"],header[role="banner"],.xps-nav-toggle,#xps-panel'))) return;
+      if (isNativeShortcutSequence(event) || event.key.length !== 1 || !KEYS.includes(event.key) || event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || isShortcutControl(event) || [event.target, document.activeElement].some((n) => n instanceof Element && n.closest('nav,[role="navigation"],header[role="banner"],.xps-nav-toggle'))) return;
       const slot = [...assigned.values()].find((a) => a.key === event.key);
       if (!slot) return;
       const { card, cell, badge, url } = slot;
@@ -3537,10 +3537,33 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     return candidates[0].url;
   }
   __name(getTweetPermalink, "getTweetPermalink");
+  function firstPostInView() {
+    const scope = document.querySelector('[data-testid="primaryColumn"]') || document.querySelector("main") || document;
+    const timeline = scope.querySelector('[aria-label^="Timeline:"]') || scope;
+    for (const article of timeline.querySelectorAll("article")) {
+      if (!(article instanceof HTMLElement) || article.parentElement?.closest("article") || isArticleReadView(article) || isInsideEmbeddedTweet(article) || article.closest('aside, [data-testid="sidebarColumn"], dialog, [role="dialog"], [role="alertdialog"]') || !getTweetPermalink(article, { ownOnly: true })) continue;
+      const rect = article.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0 || rect.bottom <= 0 || rect.top >= window.innerHeight) continue;
+      let hidden = false;
+      for (let node = (
+        /** @type {HTMLElement | null} */
+        article
+      ); node; node = node.parentElement) {
+        const style = window.getComputedStyle(node);
+        if (node.hidden || node.hasAttribute("inert") || node.getAttribute("aria-hidden") === "true" || style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || style.opacity === "0") {
+          hidden = true;
+          break;
+        }
+      }
+      if (!hidden) return article;
+    }
+    return null;
+  }
+  __name(firstPostInView, "firstPostInView");
   function getFocusedShortcutPost(event) {
+    if (isShortcutControl(event)) return;
     const focused = document.activeElement;
-    const editorSelector = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]';
-    if (!(focused instanceof Element) || focused.closest(editorSelector) || event.target instanceof Element && event.target.closest(editorSelector)) return;
+    if (!(focused instanceof Element)) return;
     let article = focused.closest("article");
     if (!article && focused.matches('[data-testid="cellInnerDiv"]')) {
       const articles = Array.from(focused.querySelectorAll("article")).filter((candidate) => !candidate.parentElement?.closest("article"));
@@ -3625,7 +3648,9 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     const key = event.key.toLowerCase();
     const background = key === "w";
     if (!["w", "v", "c"].includes(key) || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.isComposing || event.keyCode === 229 || event.repeat || event.defaultPrevented) return;
-    const article = getFocusedShortcutPost(event);
+    if (isShortcutControl(event)) return;
+    if (document.querySelector(".xps-nav-open")) return;
+    const article = getFocusedShortcutPost(event) ?? firstPostInView();
     if (!article) return;
     if (!background) {
       const selector = key === "v" ? "button.xps-save-btn" : "button.xps-fact-btn";
@@ -4127,6 +4152,7 @@ ${longform}`;
     event.preventDefault();
     event.stopPropagation();
     const button = event.currentTarget;
+    const releaseFocus = event.detail > 0;
     let tweetElement = button.closest("article") || button.closest('div[data-testid="cellInnerDiv"]');
     if (!tweetElement) {
       toast("Could not locate the post container yet.", { type: "error" });
@@ -4155,6 +4181,7 @@ ${longform}`;
       }
     } finally {
       button.disabled = wasDisabled;
+      if (releaseFocus && document.activeElement === button) button.blur();
     }
   }
   __name(onSaveButtonClick, "onSaveButtonClick");
