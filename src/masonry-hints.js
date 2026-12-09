@@ -195,7 +195,7 @@ export function initMasonryHints({ eligible, openBackground }) {
         event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 ||
         event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || isShortcutControl(event) ||
         [event.target, document.activeElement].some((n) => n instanceof Element &&
-          n.closest('nav,[role="navigation"],header[role="banner"],.xps-nav-toggle,#xps-panel'))) return;
+          n.closest('nav,[role="navigation"],header[role="banner"],.xps-nav-toggle'))) return;
     const slot = [...assigned.values()].find((a) => a.key === event.key);
     if (!slot) return;
     const { card, cell, badge, url } = slot;

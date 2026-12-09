@@ -419,18 +419,68 @@ describe.each([['source', source], ['generated userscript', bundle]])('%s backgr
   });
 
   it('does not infer focus from hover, visibility, or an ambiguous cell', async () => {
-    const { document, key, open } = setup(`<div tabindex="0" data-testid="cellInnerDiv">${post('111', bar)}${post('222', bar)}</div><button id="outside">Outside</button>`);
+    const { document, key, open } = setup(`<header style="position:sticky;top:0">Header</header>
+      <div tabindex="0" data-testid="cellInnerDiv">${post('111', bar)}${post('222', bar)}</div>`);
     await vi.waitFor(() => expect(document.querySelectorAll('.xps-fact-btn')).toHaveLength(2));
-    const clicked = vi.fn();
-    document.querySelectorAll('.xps-save-btn, .xps-fact-btn').forEach((button) => button.addEventListener('click', clicked));
-    document.querySelector('article').dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true }));
-    for (const shortcut of shortcuts) expect(key(shortcut).defaultPrevented).toBe(false);
-    document.querySelector('#outside').focus();
-    for (const shortcut of shortcuts) expect(key(shortcut).defaultPrevented).toBe(false);
-    document.querySelector('[data-testid="cellInnerDiv"]').focus();
-    for (const shortcut of shortcuts) expect(key(shortcut).defaultPrevented).toBe(false);
+    const [first, second] = document.querySelectorAll('article');
+    const cell = document.querySelector('[data-testid="cellInnerDiv"]');
+    const place = (article, top, left = 0) => {
+      article.getBoundingClientRect = () => ({ top, bottom: top + 200, left, right: left + 600, width:600, height:200 });
+    };
+    document.querySelector('header').getBoundingClientRect = () =>
+      ({ top:0, bottom:60, left:0, right:600, width:600, height:60 });
+    place(first, 0); place(second, 220);
+
+    // Hover does not pick a post: the first post in view takes the key.
+    second.dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true }));
+    expect(key().defaultPrevented).toBe(true);
+    expect(open).toHaveBeenCalledExactlyOnceWith('https://x.com/person/status/111', expect.any(Object));
+
+    // A post under the sticky header is not in view.
+    first.getBoundingClientRect = () => ({ top:-150, bottom:50, left:0, right:600, width:600, height:200 });
+    expect(key().defaultPrevented).toBe(true);
+    expect(open).toHaveBeenLastCalledWith('https://x.com/person/status/222', expect.any(Object));
+
+    // Neither is a post outside the primary column.
+    place(first, 0, 1200);
+    expect(key().defaultPrevented).toBe(true);
+    expect(open).toHaveBeenLastCalledWith('https://x.com/person/status/222', expect.any(Object));
+    expect(open).toHaveBeenCalledTimes(3);
+
+    // With no post in view the key stays native.
+    place(first, -400); place(second, -400);
+    expect(key().defaultPrevented).toBe(false);
+    expect(open).toHaveBeenCalledTimes(3);
+
+    // An ambiguous cell is not guessed: the first post in view is used.
+    place(first, 0); place(second, 220);
+    cell.focus();
+    expect(document.activeElement).toBe(cell);
+    expect(key().defaultPrevented).toBe(true);
+    expect(open).toHaveBeenLastCalledWith('https://x.com/person/status/111', expect.any(Object));
+  });
+
+  it('leaves only the open navigation drawer to itself', async () => {
+    const { document, key, open } = setup(post('123', '<div data-testid="tweetText">Text</div>' + bar));
+    await vi.waitFor(() => expect(document.querySelector('.xps-save-btn')).not.toBeNull());
+    document.querySelector('article').getBoundingClientRect = () =>
+      ({ top:0, bottom:200, left:0, right:600, width:600, height:200 });
+    const drawer = document.createElement('header');
+    drawer.className = 'xps-nav-open';
+    const home = document.createElement('button');
+    home.textContent = 'Home';
+    drawer.append(home);
+    document.body.append(drawer);
+
+    // The drawer owns the keys pressed on it.
+    home.focus();
+    expect(key().defaultPrevented).toBe(false);
     expect(open).not.toHaveBeenCalled();
-    expect(clicked).not.toHaveBeenCalled();
+
+    // The 280px drawer does not hide the feed, so the shortcut still works.
+    document.querySelector('article').focus();
+    expect(key().defaultPrevented).toBe(true);
+    expect(open).toHaveBeenCalledExactlyOnceWith('https://x.com/person/status/123', expect.any(Object));
   });
 
   it.each([
@@ -470,6 +520,84 @@ describe.each([['source', source], ['generated userscript', bundle]])('%s backgr
     document.querySelector('article').focus();
     expect(key().defaultPrevented).toBe(true);
     expect(open).toHaveBeenCalledExactlyOnceWith('https://x.com/person/status/123', { active: false, insert: true, setParent: true });
+  });
+
+  it('keeps the shortcuts working from our buttons and plain page elements', async () => {
+    const { document, key, open } = setup(post('123', '<div data-testid="tweetText">Text</div>' + bar));
+    await vi.waitFor(() => expect(document.querySelector('.xps-save-btn')).not.toBeNull());
+    const article = document.querySelector('article');
+    article.getBoundingClientRect = () => ({ top:0, bottom:200, left:0, right:600, width:600, height:200 });
+    const save = document.querySelector('.xps-save-btn');
+    const clicked = vi.fn();
+    save.addEventListener('click', clicked);
+    // Controls outside any post, like our panel and a link in X's own UI.
+    const outside = document.createElement('button');
+    const link = document.createElement('a');
+    link.href = '/home';
+    document.body.append(outside, link);
+
+    for (const target of [save, outside, link]) {
+      target.focus();
+      expect(document.activeElement).toBe(target);
+      expect(key({ key: 'v' }).defaultPrevented).toBe(true);
+      // The Save click disables the button while it works; wait for the click.
+      await vi.waitFor(() => expect(clicked).toHaveBeenCalledTimes([save, outside, link].indexOf(target) + 1));
+      await vi.waitFor(() => expect(save.disabled).toBe(false));
+    }
+    link.focus();
+    expect(key().defaultPrevented).toBe(true);
+    expect(open).toHaveBeenCalledExactlyOnceWith('https://x.com/person/status/123',
+      { active:false, insert:true, setParent:true });
+  });
+
+  it('stays quiet while the user types, even with a post in view', async () => {
+    const { document, key, open } = setup(post('123', '<div data-testid="tweetText">Text</div>' + bar) +
+      '<input><div contenteditable="true" tabindex="0">Draft</div>' +
+      '<div data-testid="tweetTextarea_0" role="textbox" tabindex="0"></div>' +
+      '<div role="dialog"><button>Inside</button></div>');
+    await vi.waitFor(() => expect(document.querySelector('.xps-save-btn')).not.toBeNull());
+    document.querySelector('article').getBoundingClientRect = () =>
+      ({ top:0, bottom:200, left:0, right:600, width:600, height:200 });
+    const clicked = vi.fn();
+    document.querySelectorAll('.xps-save-btn, .xps-fact-btn').forEach((button) => button.addEventListener('click', clicked));
+    for (const selector of ['input', 'div[contenteditable="true"]', '[role="textbox"]', '[role="dialog"] button']) {
+      document.querySelector(selector).focus();
+      expect(document.activeElement).toBe(document.querySelector(selector));
+      for (const shortcut of shortcuts) expect(key(shortcut).defaultPrevented).toBe(false);
+    }
+    expect(clicked).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('hands focus back after a pointer click on our save button', async () => {
+    const { document } = setup(post('123', '<div data-testid="tweetText">Text</div>' + bar));
+    await vi.waitFor(() => expect(document.querySelector('.xps-save-btn')).not.toBeNull());
+    const save = document.querySelector('.xps-save-btn');
+    save.focus();
+    expect(document.activeElement).toBe(save);
+    save.dispatchEvent(new window.MouseEvent('click', { detail:1, bubbles:true, cancelable:true }));
+    await vi.waitFor(() => expect(document.activeElement).not.toBe(save));
+    expect(document.activeElement).toBe(document.body);
+    // A button that lost its post container still hands focus back.
+    document.body.append(save);
+    save.focus();
+    save.dispatchEvent(new window.MouseEvent('click', { detail:1, bubbles:true, cancelable:true }));
+    await vi.waitFor(() => expect(document.activeElement).not.toBe(save));
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('leaves the shortcuts alone while a modal is open', async () => {
+    const { document, key, open } = setup(post('123', '<div data-testid="tweetText">Text</div>' + bar) +
+      '<div role="dialog" aria-modal="true"><button>Close</button></div>');
+    await vi.waitFor(() => expect(document.querySelector('.xps-save-btn')).not.toBeNull());
+    document.querySelector('article').getBoundingClientRect = () =>
+      ({ top:0, bottom:200, left:0, right:600, width:600, height:200 });
+    const clicked = vi.fn();
+    document.querySelectorAll('.xps-save-btn, .xps-fact-btn').forEach((button) => button.addEventListener('click', clicked));
+    document.querySelector('article').focus();
+    for (const shortcut of shortcuts) expect(key(shortcut).defaultPrevented).toBe(false);
+    expect(clicked).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
   });
 
   it('shows a useful missing-API error without intercepting the key when unavailable', () => {
