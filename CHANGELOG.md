@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.11
+
+- Fix the inline composer staying visible in masonry view: the **Add poll**
+  toolbar button and an empty attachments shelf no longer read as a media
+  draft, so the empty composer is hidden again. A composer holding an
+  attachment or a poll still stays on screen.
+
 ## 0.6.10
 
 - Hide the inline composer cell from the masonry timeline — an empty
