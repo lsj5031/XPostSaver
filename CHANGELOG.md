@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.9
+
+- Hide the inline **Who to follow** module from the masonry timeline — its
+  heading, suggested accounts and footer — instead of letting it break the
+  columns as a full-width band. The sidebar copy stays hidden with the
+  sidebar.
+
 ## 0.6.8
 
 - Speed up masonry repacking on busy timelines by skipping probe-only cell
