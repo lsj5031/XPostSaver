@@ -4153,6 +4153,7 @@ ${longform}`;
     const releaseFocus = event.detail > 0;
     let tweetElement = button.closest("article") || button.closest('div[data-testid="cellInnerDiv"]');
     if (!tweetElement) {
+      if (releaseFocus && document.activeElement === button) button.blur();
       toast("Could not locate the post container yet.", { type: "error" });
       return;
     }

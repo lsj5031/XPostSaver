@@ -528,6 +528,12 @@ describe.each([['source', source], ['generated userscript', bundle]])('%s backgr
     save.dispatchEvent(new window.MouseEvent('click', { detail:1, bubbles:true, cancelable:true }));
     await vi.waitFor(() => expect(document.activeElement).not.toBe(save));
     expect(document.activeElement).toBe(document.body);
+    // A button that lost its post container still hands focus back.
+    document.body.append(save);
+    save.focus();
+    save.dispatchEvent(new window.MouseEvent('click', { detail:1, bubbles:true, cancelable:true }));
+    await vi.waitFor(() => expect(document.activeElement).not.toBe(save));
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('leaves the shortcuts alone while a modal is open', async () => {
