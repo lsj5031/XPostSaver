@@ -3537,27 +3537,40 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     return candidates[0].url;
   }
   __name(getTweetPermalink, "getTweetPermalink");
-  function firstPostInView() {
+  function postsInView() {
     const scope = document.querySelector('[data-testid="primaryColumn"]') || document.querySelector("main") || document;
     const timeline = scope.querySelector('[aria-label^="Timeline:"]') || scope;
-    for (const article of timeline.querySelectorAll("article")) {
-      if (!(article instanceof HTMLElement) || article.parentElement?.closest("article") || isArticleReadView(article) || isInsideEmbeddedTweet(article) || article.closest('aside, [data-testid="sidebarColumn"], dialog, [role="dialog"], [role="alertdialog"]') || !getTweetPermalink(article, { ownOnly: true })) continue;
+    const scopeRect = scope instanceof Element ? scope.getBoundingClientRect() : null;
+    const left = Math.max(0, scopeRect?.left ?? 0);
+    const right = Math.min(window.innerWidth, scopeRect?.right ?? window.innerWidth);
+    let top = 0;
+    for (const header of scope.querySelectorAll('header, [role="banner"], [data-testid="TopNavBar"]')) {
+      const style = window.getComputedStyle(header);
+      const rect = header.getBoundingClientRect();
+      if (["sticky", "fixed"].includes(style.position) && style.visibility !== "hidden" && rect.top <= 0 && rect.bottom > 0 && rect.bottom < window.innerHeight && rect.right > left && rect.left < right) top = Math.max(top, rect.bottom);
+    }
+    const candidates = Array.from(timeline.querySelectorAll("article")).filter((article) => {
+      if (!(article instanceof HTMLElement) || article.parentElement?.closest("article") || isArticleReadView(article) || isInsideEmbeddedTweet(article) || article.closest('aside, [data-testid="sidebarColumn"], dialog, [role="dialog"], [role="alertdialog"]') || !getTweetPermalink(article, { ownOnly: true })) return false;
       const rect = article.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0 || rect.bottom <= 0 || rect.top >= window.innerHeight) continue;
-      let hidden = false;
+      if (rect.width <= 0 || rect.height <= 0 || rect.right <= left || rect.left >= right) return false;
       for (let node = (
         /** @type {HTMLElement | null} */
         article
       ); node; node = node.parentElement) {
         const style = window.getComputedStyle(node);
-        if (node.hidden || node.hasAttribute("inert") || node.getAttribute("aria-hidden") === "true" || style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || style.opacity === "0") {
-          hidden = true;
-          break;
-        }
+        if (node.hidden || node.hasAttribute("inert") || node.getAttribute("aria-hidden") === "true" || style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || style.opacity === "0") return false;
       }
-      if (!hidden) return article;
-    }
-    return null;
+      return true;
+    });
+    const visible2 = candidates.filter((article) => {
+      const rect = article.getBoundingClientRect();
+      return rect.bottom > top && rect.top < window.innerHeight;
+    });
+    return { candidates, visible: visible2, top };
+  }
+  __name(postsInView, "postsInView");
+  function firstPostInView() {
+    return postsInView().visible[0] ?? null;
   }
   __name(firstPostInView, "firstPostInView");
   function getFocusedShortcutPost(event) {
@@ -3596,34 +3609,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     if (isNativeShortcutSequence(event)) return;
     if (!["j", "k"].includes(event.key) || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
     if (isShortcutControl(event) || document.querySelector('dialog[open], [aria-modal="true"]')) return;
-    const scope = document.querySelector('[data-testid="primaryColumn"]') || document.querySelector("main") || document;
-    const timeline = scope.querySelector('[aria-label^="Timeline:"]') || scope;
-    const scopeRect = scope instanceof Element ? scope.getBoundingClientRect() : null;
-    const left = Math.max(0, scopeRect?.left ?? 0);
-    const right = Math.min(window.innerWidth, scopeRect?.right ?? window.innerWidth);
-    let top = 0;
-    for (const header of scope.querySelectorAll('header, [role="banner"], [data-testid="TopNavBar"]')) {
-      const style = window.getComputedStyle(header);
-      const rect2 = header.getBoundingClientRect();
-      if (["sticky", "fixed"].includes(style.position) && style.visibility !== "hidden" && rect2.top <= 0 && rect2.bottom > 0 && rect2.bottom < window.innerHeight && rect2.right > left && rect2.left < right) top = Math.max(top, rect2.bottom);
-    }
-    const candidates = Array.from(timeline.querySelectorAll("article")).filter((article) => {
-      if (!(article instanceof HTMLElement) || article.parentElement?.closest("article") || isArticleReadView(article) || isInsideEmbeddedTweet(article) || article.closest('aside, [data-testid="sidebarColumn"], dialog, [role="dialog"], [role="alertdialog"]') || !getTweetPermalink(article, { ownOnly: true })) return false;
-      const rect2 = article.getBoundingClientRect();
-      if (rect2.width <= 0 || rect2.height <= 0 || rect2.right <= left || rect2.left >= right) return false;
-      for (let node = (
-        /** @type {HTMLElement | null} */
-        article
-      ); node; node = node.parentElement) {
-        const style = window.getComputedStyle(node);
-        if (node.hidden || node.hasAttribute("inert") || node.getAttribute("aria-hidden") === "true" || style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || style.opacity === "0") return false;
-      }
-      return true;
-    });
-    const visible2 = candidates.filter((article) => {
-      const rect2 = article.getBoundingClientRect();
-      return rect2.bottom > top && rect2.top < window.innerHeight;
-    });
+    const { candidates, visible: visible2, top } = postsInView();
     if (!visible2.length) return;
     const focused = getFocusedShortcutPost(event);
     const forward = event.key === "j";

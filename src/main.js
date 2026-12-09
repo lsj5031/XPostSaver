@@ -952,30 +952,53 @@ function getTweetPermalink(tweetElement, { ownOnly = false } = {}) {
   return candidates[0].url;
 }
 
+// The timeline posts: those inside the primary column's horizontal bounds and
+// not hidden. `visible` keeps the ones below any sticky header and on screen.
+// j/k and the shortcut fallback share this one test.
+function postsInView() {
+  const scope = document.querySelector('[data-testid="primaryColumn"]') || document.querySelector('main') || document;
+  // Prefer the primary timeline when the page exposes its region explicitly.
+  const timeline = scope.querySelector('[aria-label^="Timeline:"]') || scope;
+  const scopeRect = scope instanceof Element ? scope.getBoundingClientRect() : null;
+  const left = Math.max(0, scopeRect?.left ?? 0);
+  const right = Math.min(window.innerWidth, scopeRect?.right ?? window.innerWidth);
+  let top = 0;
+  // X's primary-column header can remain sticky above the posts.
+  for (const header of scope.querySelectorAll('header, [role="banner"], [data-testid="TopNavBar"]')) {
+    const style = window.getComputedStyle(header);
+    const rect = header.getBoundingClientRect();
+    if (['sticky', 'fixed'].includes(style.position) && style.visibility !== 'hidden' &&
+        rect.top <= 0 && rect.bottom > 0 && rect.bottom < window.innerHeight &&
+        rect.right > left && rect.left < right) top = Math.max(top, rect.bottom);
+  }
+  const candidates = Array.from(timeline.querySelectorAll('article')).filter((article) => {
+    if (!(article instanceof HTMLElement) || article.parentElement?.closest('article') ||
+        isArticleReadView(article) || isInsideEmbeddedTweet(article) ||
+        article.closest('aside, [data-testid="sidebarColumn"], dialog, [role="dialog"], [role="alertdialog"]') ||
+        !getTweetPermalink(article, { ownOnly: true })) return false;
+    const rect = article.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0 || rect.right <= left || rect.left >= right) return false;
+    for (let node = /** @type {HTMLElement | null} */ (article); node; node = node.parentElement) {
+      const style = window.getComputedStyle(node);
+      if (node.hidden || node.hasAttribute('inert') || node.getAttribute('aria-hidden') === 'true' ||
+          style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' ||
+          style.opacity === '0') return false;
+    }
+    return true;
+  });
+  const visible = candidates.filter((article) => {
+    const rect = article.getBoundingClientRect();
+    return rect.bottom > top && rect.top < window.innerHeight;
+  });
+  return { candidates, visible, top };
+}
+
 // The first post in view. The post shortcuts act on this one when focus is not
 // inside a post: a click on our own panel, the tray or a page link leaves focus
 // on a control that owns no post, and dropping the key there made the shortcut
 // look dead until the user clicked a post again.
 function firstPostInView() {
-  const scope = document.querySelector('[data-testid="primaryColumn"]') || document.querySelector('main') || document;
-  const timeline = scope.querySelector('[aria-label^="Timeline:"]') || scope;
-  for (const article of timeline.querySelectorAll('article')) {
-    if (!(article instanceof HTMLElement) || article.parentElement?.closest('article') ||
-        isArticleReadView(article) || isInsideEmbeddedTweet(article) ||
-        article.closest('aside, [data-testid="sidebarColumn"], dialog, [role="dialog"], [role="alertdialog"]') ||
-        !getTweetPermalink(article, { ownOnly: true })) continue;
-    const rect = article.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0 || rect.bottom <= 0 || rect.top >= window.innerHeight) continue;
-    let hidden = false;
-    for (let node = /** @type {HTMLElement | null} */ (article); node; node = node.parentElement) {
-      const style = window.getComputedStyle(node);
-      if (node.hidden || node.hasAttribute('inert') || node.getAttribute('aria-hidden') === 'true' ||
-          style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' ||
-          style.opacity === '0') { hidden = true; break; }
-    }
-    if (!hidden) return article;
-  }
-  return null;
+  return postsInView().visible[0] ?? null;
 }
 
 /** @param {KeyboardEvent} event */
@@ -1031,40 +1054,7 @@ function onPostNavigationShortcut(event) {
   if (isShortcutControl(event) ||
       document.querySelector('dialog[open], [aria-modal="true"]')) return;
 
-  const scope = document.querySelector('[data-testid="primaryColumn"]') || document.querySelector('main') || document;
-  // Prefer the primary timeline when the page exposes its region explicitly.
-  const timeline = scope.querySelector('[aria-label^="Timeline:"]') || scope;
-  const scopeRect = scope instanceof Element ? scope.getBoundingClientRect() : null;
-  const left = Math.max(0, scopeRect?.left ?? 0);
-  const right = Math.min(window.innerWidth, scopeRect?.right ?? window.innerWidth);
-  let top = 0;
-  // X's primary-column header can remain sticky above the posts.
-  for (const header of scope.querySelectorAll('header, [role="banner"], [data-testid="TopNavBar"]')) {
-    const style = window.getComputedStyle(header);
-    const rect = header.getBoundingClientRect();
-    if (['sticky', 'fixed'].includes(style.position) && style.visibility !== 'hidden' &&
-        rect.top <= 0 && rect.bottom > 0 && rect.bottom < window.innerHeight &&
-        rect.right > left && rect.left < right) top = Math.max(top, rect.bottom);
-  }
-  const candidates = Array.from(timeline.querySelectorAll('article')).filter((article) => {
-    if (!(article instanceof HTMLElement) || article.parentElement?.closest('article') ||
-        isArticleReadView(article) || isInsideEmbeddedTweet(article) ||
-        article.closest('aside, [data-testid="sidebarColumn"], dialog, [role="dialog"], [role="alertdialog"]') ||
-        !getTweetPermalink(article, { ownOnly: true })) return false;
-    const rect = article.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0 || rect.right <= left || rect.left >= right) return false;
-    for (let node = /** @type {HTMLElement | null} */ (article); node; node = node.parentElement) {
-      const style = window.getComputedStyle(node);
-      if (node.hidden || node.hasAttribute('inert') || node.getAttribute('aria-hidden') === 'true' ||
-          style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' ||
-          style.opacity === '0') return false;
-    }
-    return true;
-  });
-  const visible = candidates.filter((article) => {
-    const rect = article.getBoundingClientRect();
-    return rect.bottom > top && rect.top < window.innerHeight;
-  });
+  const { candidates, visible, top } = postsInView();
   if (!visible.length) return;
 
   const focused = getFocusedShortcutPost(event);
