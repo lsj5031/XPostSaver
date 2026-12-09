@@ -154,6 +154,38 @@ check('a card keeps its column across a late full-row classification', () => {
   return `column ${home} kept across the flip; ${show(back)}`;
 });
 
+check('the who-to-follow module leaves no band and no hole', () => {
+  assert(typeof masonry.suggestionRun === 'function', 'suggestionRun is missing — the module stays a full-row band');
+  const module = [
+    cell('<h2 role="heading"><span>Who to follow</span></h2>'),
+    cell('<div data-testid="UserCell">Account A</div>'),
+    cell('<div data-testid="UserCell">Account B</div>'),
+    cell('<a href="/i/connect_people">Show more</a>'),
+  ];
+  const entries = [
+    { node: plainPost, post: true }, ...module.map((node) => ({ node, post: false })),
+    { node: plainPost, post: true },
+  ];
+  const hidden = masonry.suggestionRun(entries);
+  assert(hidden.size === module.length, `${hidden.size} of ${module.length} module cells were hidden`);
+  assert(!hidden.has(plainPost), 'a post was hidden with the module');
+  // Hidden means display:none, so the engine measures a zero-height band.
+  const layout = place([
+    { key: 'post:1', height: 100 }, { key: 'post:2', height: 250 }, { key: 'post:3', height: 80 },
+    { key: 'cell:module', height: 0, fullRow: true },
+    { key: 'post:4', height: 90 },
+  ]);
+  const holes = detectGaps(layout, GAP + 1);
+  assert(holes.length === 0, `the module left a hole: ${JSON.stringify(holes)}`);
+  // The next post packs at the shortest column bottom (80+12), not at the
+  // module band, and the band itself reserves no height.
+  assert(layout.positions[4].top === 92,
+    `the post after the module starts at ${layout.positions[4].top}, expected 92`);
+  assert(layout.positions[3].top === 262 && layout.positions[3].top > layout.positions[4].top,
+    `the zero-height module band reserved space at ${layout.positions[3].top}`);
+  return `${hidden.size} cells hidden; ${show(layout)}`;
+});
+
 check('cell identity survives the round that produced it', () => {
   assert(typeof masonry.createCellIdentities === 'function',
     'createCellIdentities is missing — each round mints a fresh Symbol for unmatched cells');
