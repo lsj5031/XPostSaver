@@ -221,7 +221,10 @@ export function composeCells(nodes) {
 // The inline composer is not a timeline cell: on the home feed it sits in its
 // own section above the timeline list, outside the masonry container, so the
 // cell scan never reaches it. Its section is the highest ancestor of its box
-// that still holds no post, no tabs and not the container itself.
+// that still holds no post, no tabbed navigation and not the container itself.
+// X renders every media carousel as a tabless role="tablist" row — the
+// composer's own toolbar holds an empty one — so a tablist that owns no tab
+// must not end the climb.
 /** @param {Element} root @param {Element|null} [container] @returns {Element|null} */
 export function inlineComposerSection(root, container = null) {
   const box = [...root.querySelectorAll(COMPOSE_BOX)].find((node) =>
@@ -229,7 +232,7 @@ export function inlineComposerSection(root, container = null) {
   if (!box) return null;
   let section = box;
   for (let node = box.parentElement; node; node = node.parentElement) {
-    if (node.querySelector('article') || node.querySelector('[role="tablist"]') ||
+    if (node.querySelector('article') || node.querySelector('[role="tablist"] [role="tab"]') ||
         (container && node.contains(container))) break;
     section = node;
     if (node === root) break;

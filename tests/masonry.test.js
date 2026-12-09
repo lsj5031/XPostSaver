@@ -171,7 +171,7 @@ describe('inline composer cell', () => {
   });
   it('finds the composer section above the timeline list, outside the container', () => {
     const fixture = (text = '') => `<main data-testid="primaryColumn"><div>
-      <header><div role="tablist"></div></header>
+      <header><div role="tablist"><div role="tab">For you</div></div></header>
       <section id="composer"><div><span>avatar</span><div><div data-testid="tweetTextarea_0" role="textbox" contenteditable="true">${text}</div><button data-testid="tweetButtonInline">Post</button></div></div></section>
       <div id="timeline"><article></article><article></article></div>
     </div></main>`;
@@ -183,6 +183,31 @@ describe('inline composer cell', () => {
     const draftSection = inlineComposerSection(draftRoot, draftRoot.querySelector('#timeline'));
     expect(draftSection.id).toBe('composer');
     expect(isComposeCell(draftSection)).toBe(false);
+  });
+  it('climbs past the tabless carousel tablist inside the composer toolbar', () => {
+    // X renders every media carousel as a role="tablist" ScrollSnap-List that
+    // owns no tabs; the live home composer's toolbar holds an empty one, and
+    // stopping the climb there hid only the textbox wrapper while the avatar
+    // and toolbar row stayed on screen.
+    const [root] = nodes(`<main data-testid="primaryColumn"><div>
+      <header><div role="tablist"><div role="tab">For you</div></div></header>
+      <section id="composer"><div>
+        <div><div data-testid="tweetTextarea_0" role="textbox" contenteditable="true"></div></div>
+        <div data-testid="toolBar"><div role="tablist" data-testid="ScrollSnap-List"></div><button data-testid="tweetButtonInline">Post</button></div>
+      </div></section>
+      <div id="timeline"><article></article></div>
+    </div></main>`);
+    const section = inlineComposerSection(root, root.querySelector('#timeline'));
+    expect(section.id).toBe('composer');
+  });
+  it('still stops at an ancestor that holds the tabs navigation', () => {
+    const [root] = nodes(`<main data-testid="primaryColumn"><div>
+      <div id="tabs-host"><div role="tablist"><div role="tab">For you</div></div></div>
+      <section id="composer"><div data-testid="tweetTextarea_0" role="textbox" contenteditable="true"></div></section>
+    </div></main>`);
+    const section = inlineComposerSection(root, null);
+    expect(section.id).toBe('composer');
+    expect(section.contains(root.querySelector('[role="tablist"]'))).toBe(false);
   });
   it('hides an empty composer that still shows its toolbar and empty media shelf', () => {
     const [bare] = nodes(`<div><div data-testid="tweetTextarea_0" role="textbox"></div><button data-testid="tweetButtonInline">Post</button><button data-testid="composePoll" aria-label="Add poll"></button><div data-testid="attachments"></div></div>`);
