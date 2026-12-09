@@ -169,6 +169,10 @@ describe('inline composer cell', () => {
     expect([own, post, quoted, dialog, reply].map(isComposeCell)).toEqual([true, false, false, false, false]);
     expect([...composeCells([own, post, quoted, dialog, reply])]).toEqual([own]);
   });
+  it('hides an empty composer that still shows its toolbar and empty media shelf', () => {
+    const [bare] = nodes(`<div><div data-testid="tweetTextarea_0" role="textbox"></div><button data-testid="tweetButtonInline">Post</button><button data-testid="composePoll" aria-label="Add poll"></button><div data-testid="attachments"></div></div>`);
+    expect(isComposeCell(bare)).toBe(true);
+  });
   it('keeps the composer while a post is being written or focused', () => {
     const [draft, focused, empty] = nodes(`
       ${composer('Half a draft')}
@@ -183,7 +187,7 @@ describe('inline composer cell', () => {
     expect(isComposeCell(area)).toBe(false);
     expect(isComposeCell(emoji)).toBe(false);
     const [media, poll] = nodes(`
-      <div data-testid="tweetTextarea_0" role="textbox"><div data-testid="attachments"></div></div>
+      <div data-testid="tweetTextarea_0" role="textbox"><div data-testid="attachments"><img alt=""></div></div>
       <div data-testid="tweetTextarea_0" role="textbox"><div data-testid="poll"></div></div>`);
     expect(isComposeCell(media)).toBe(false);
     expect(isComposeCell(poll)).toBe(false);
