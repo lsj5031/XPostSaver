@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { createCellIdentities, createMasonryLayout, isPromotedCell, isSuggestionCell, masonryColumnCount, masonryEntry, matchMasonryCells, masonryPositions, masonryWindow, outerPosts, suggestionRun } from '../src/masonry.js';
+import { composeCells, createCellIdentities, createMasonryLayout, isComposeCell, isPromotedCell, isSuggestionCell, masonryColumnCount, masonryEntry, matchMasonryCells, masonryPositions, masonryWindow, outerPosts, suggestionRun } from '../src/masonry.js';
 
 describe('standalone masonry', () => {
   it('keeps the Auto width thresholds and caps only when a limit is selected', () => {
@@ -147,6 +147,56 @@ describe('who to follow module', () => {
     expect(nodes.map(isSuggestionCell)).toEqual([true, false, true, true, false]);
     // The footer is a module row, not a heading.
     expect([...suggestionRun([{ node:nodes[1], post:false }])].map((node) => node.id)).toEqual(['es-more']);
+  });
+});
+
+describe('inline composer cell', () => {
+  const composer = (text = '') => `<div id="compose">
+      <div data-testid="tweetTextarea_0" role="textbox" aria-label="What's happening?">${text}</div>
+      <button data-testid="tweetButtonInline">Post</button></div>`;
+  function nodes(html) {
+    const dom = new JSDOM(html);
+    return [...dom.window.document.body.children];
+  }
+  it('hides the composer cell and never a post next to it', () => {
+    const [own, post, quoted, dialog, reply] = nodes(`
+      ${composer()}
+      <div id="post"><article role="article"><div data-testid="tweetText">Only text. Post</div></article></div>
+      <div id="quoted"><article role="article"><div data-testid="quoteTweet">
+        <article role="article"><div data-testid="tweetTextarea_0"></div></article></div></article></div>
+      <div id="dialog" role="dialog"><div data-testid="tweetTextarea_0" aria-label="What's happening?"></div></div>
+      <div id="reply"><article role="article"><div data-testid="tweetTextarea_0" aria-label="Post your reply"></div></article></div>`);
+    expect([own, post, quoted, dialog, reply].map(isComposeCell)).toEqual([true, false, false, false, false]);
+    expect([...composeCells([own, post, quoted, dialog, reply])]).toEqual([own]);
+  });
+  it('keeps the composer while a post is being written or focused', () => {
+    const [draft, focused, empty] = nodes(`
+      ${composer('Half a draft')}
+      ${composer()}
+      ${composer()}`);
+    expect(isComposeCell(draft)).toBe(false);
+    const box = focused.querySelector('[data-testid="tweetTextarea_0"]');
+    box.setAttribute('tabindex', '0');
+    box.focus();
+    expect(focused.ownerDocument.activeElement).toBe(box);
+    expect(isComposeCell(focused)).toBe(false);
+    expect(isComposeCell(empty)).toBe(true);
+  });
+  it('recognizes the composer by its own label when the testids are gone', () => {
+    const [redesign, post] = nodes(`<div id="redesign"><textarea aria-label="What's happening?"></textarea></div>
+      <div id="post"><article role="article"><div data-testid="tweetText">What's happening?</div></article></div>`);
+    expect(isComposeCell(redesign)).toBe(true);
+    expect(isComposeCell(post)).toBe(false);
+  });
+  it('leaves no band and no hole, and the posts move up', () => {
+    const posts = [100, 250, 80, 90];
+    const withCell = masonryPositions([0, ...posts], 2, 652, 12, new Set([0]));
+    const without = masonryPositions(posts, 2, 652, 12);
+    // The band paints nothing and starts at the top with zero height.
+    expect(withCell.positions[0]).toEqual({ top:0, left:0, width:652 });
+    // Every post below keeps the place it had without the cell, one level up.
+    expect(withCell.positions.slice(1)).toEqual(without.positions);
+    expect(withCell.height).toBe(without.height);
   });
 });
 

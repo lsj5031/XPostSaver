@@ -157,6 +157,56 @@ export function suggestionRun(cells) {
   return hidden;
 }
 
+// X's inline home composer ("What's happening?") is a timeline cell of its own,
+// above the first post, so in masonry view it is one more post-less full-width
+// cell. Two signals separate it from a post: a composer textbox, and the inline
+// Post button (`[data-testid="tweetButtonInline"]`), which only the home
+// composer renders. A post never carries either, so a text-only post that ends
+// in a Post button, a quoted post and a reply form inside an article are left
+// alone. The compose modal lives in a dialog portal, and the left-nav Post
+// button sits outside the feed container: neither is scanned here. A composer
+// that holds a draft, or has focus, stays on screen.
+const COMPOSE_BUTTON = '[data-testid="tweetButtonInline"]';
+const COMPOSE_BOX = '[data-testid="tweetTextarea_0"], div[role="textbox"][contenteditable="true"], textarea[aria-label]';
+// The composer's own accessible name, from X's UI strings. This is the fallback
+// for a build that drops the testids (the compose page already lost them once),
+// and it is only read for a cell that holds no post.
+const COMPOSE_LABEL = /^(?:what'?s happening\??|what is happening\??|was ist los\??|¿qué está pasando\??|o que está acontecendo\??|quoi de neuf\??)$/i;
+
+function isComposeWriting(node) {
+  const active = node.ownerDocument?.activeElement;
+  if (active && active !== node && node.contains(active)) return true;
+  return [...node.querySelectorAll(COMPOSE_BOX)].some((box) => cellText(box) !== '');
+}
+
+/** @param {Element} node */
+export function isComposeCell(node) {
+  if (!node || typeof node.querySelector !== 'function') return false;
+  // A post, a quoted post or an inline reply form is never the composer.
+  if (typeof node.matches === 'function' && node.matches(POST)) return false;
+  if (node.querySelector(POST)) return false;
+  // The reply, quote and sidebar compose surfaces open in a dialog.
+  if (typeof node.closest === 'function' && node.closest('[role="dialog"]')) return false;
+  if (node.querySelector('[role="dialog"]')) return false;
+  if (isComposeWriting(node)) return false;
+  if (node.querySelector(COMPOSE_BUTTON)) return true;
+  for (const box of node.querySelectorAll(COMPOSE_BOX)) {
+    if (box.getAttribute('data-testid') === 'tweetTextarea_0') return true;
+    if (COMPOSE_LABEL.test(String(box.getAttribute('aria-label') ?? '').trim())) return true;
+  }
+  return false;
+}
+
+// The composer cells in a feed window. A separate pass keeps the module scan
+// untouched.
+// @param {Element[]} nodes
+/** @returns {Set<Element>} */
+export function composeCells(nodes) {
+  const hidden = new Set();
+  for (const node of nodes) if (isComposeCell(node)) hidden.add(node);
+  return hidden;
+}
+
 // A DOM cell keeps one identity for as long as it stays the same card. X reuses
 // wrappers and a permalink can arrive a round late, so an identity minted per
 // round (a fresh Symbol) filed this card's measurement under a key that no
@@ -717,6 +767,10 @@ export function initMasonry({ read, write, permalink }) {
     // measurement sees them, so a re-render or scroll re-scan removes them again.
     const skip = suggestionRun(children.map((child) => ({
       node: child, post: (postsOf.get(child) ?? []).length > 0 })));
+    // The inline home composer is not a card either: it leaves the cell list the
+    // same way and measures as a zero-height band, so the posts move up to the
+    // container top with no gap.
+    for (const child of composeCells(children)) skip.add(child);
     const domCells = children.map((child) => {
       const posts = postsOf.get(child) ?? [];
       const post = posts[0];
