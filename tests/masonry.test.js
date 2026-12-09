@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { createCellIdentities, createMasonryLayout, isPromotedCell, masonryColumnCount, masonryEntry, matchMasonryCells, masonryPositions, masonryWindow, outerPosts } from '../src/masonry.js';
+import { createCellIdentities, createMasonryLayout, isPromotedCell, isSuggestionCell, masonryColumnCount, masonryEntry, matchMasonryCells, masonryPositions, masonryWindow, outerPosts, suggestionRun } from '../src/masonry.js';
 
 describe('standalone masonry', () => {
   it('keeps the Auto width thresholds and caps only when a limit is selected', () => {
@@ -63,6 +63,41 @@ describe('layout cell identity', () => {
     expect(isPromotedCell(document.getElementById('plain'))).toBe(false);
     expect(isPromotedCell(document.getElementById('wrapped'))).toBe(true);
     expect(isPromotedCell(document.getElementById('loader'))).toBe(false);
+  });
+});
+
+describe('who to follow module', () => {
+  function cells(html) {
+    const dom = new JSDOM(html);
+    const nodes = [...dom.window.document.body.children];
+    return { dom, nodes, entries: nodes.map((node) => ({ node, post: !!node.querySelector('article') })) };
+  }
+  it('recognizes the module by its own label, not by the word in a post', () => {
+    const { nodes } = cells(`<div id="heading"><h2 role="heading"><span>Who to follow</span></h2></div>
+      <div id="labelled" aria-label="Who to follow"></div>
+      <div id="marked" data-testid="whoToFollow"></div>
+      <div id="trends"><h2 role="heading"><span>Trending</span></h2></div>
+      <div id="post"><article role="article"><div data-testid="tweetText">Who to follow is a good question</div></article></div>`);
+    expect(nodes.map(isSuggestionCell)).toEqual([true, true, true, false, false]);
+  });
+  it('hides the heading, its rows and its footer, and stops at the next post', () => {
+    const first = cells(`<div id="heading"><h2 role="heading"><span>Who to follow</span></h2></div>
+      <div id="a" data-testid="UserCell">A</div>
+      <div id="b" data-testid="UserCell">B</div>
+      <div id="more"><a href="/i/connect_people">Show more</a></div>
+      <div id="post"><article role="article">next</article></div>
+      <div id="b2" data-testid="UserCell">C</div>`);
+    expect([...suggestionRun(first.entries)].map((node) => node.id)).toEqual(['heading', 'a', 'b', 'more']);
+    // A re-render brings a new module: the same scan still removes it.
+    const again = cells(`<div id="heading"><h2 role="heading"><span>Who to follow</span></h2></div>
+      <div id="a" data-testid="UserCell">A</div>`);
+    expect([...suggestionRun(again.entries)].map((node) => node.id)).toEqual(['heading', 'a']);
+    expect(suggestionRun([]).size).toBe(0);
+  });
+  it('reserves no band and leaves no hole where the module was', () => {
+    const result = masonryPositions([100, 250, 0, 90], 2, 652, 12, new Set([2]));
+    expect(result.positions[2]).toEqual({ top:262, left:0, width:652 });
+    expect(result.positions[3]).toEqual({ top:112, left:0, width:320 });
   });
 });
 
