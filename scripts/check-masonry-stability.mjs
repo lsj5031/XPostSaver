@@ -186,6 +186,67 @@ check('the who-to-follow module leaves no band and no hole', () => {
   return `${hidden.size} cells hidden; ${show(layout)}`;
 });
 
+check('a rows-only window still hides the module rows', () => {
+  // Fast scroll: the bridge unmounts the heading, the rows stay mounted.
+  const [a, spacer, b] = [
+    cell('<div data-testid="UserCell">Account A</div>'),
+    cell('<div></div>'),
+    cell('<div data-testid="UserCell">Account B</div>'),
+  ];
+  const entries = [
+    { node: plainPost, post: true }, { node: a, post: false }, { node: spacer, post: false },
+    { node: b, post: false }, { node: plainPost, post: true }, { node: loadingRow, post: false },
+  ];
+  const hidden = masonry.suggestionRun(entries);
+  assert(hidden.size === 3, `${hidden.size} of 3 rows-only cells were hidden`);
+  assert(hidden.has(a) && hidden.has(b), 'a row whose heading left the window came back');
+  assert(!hidden.has(plainPost), 'a post was hidden in a rows-only window');
+  assert(!hidden.has(loadingRow), 'the loading row was hidden');
+  return `${hidden.size} cells hidden, post and loading row kept`;
+});
+
+check('an inert cell inside the module does not truncate it', () => {
+  const [heading, a, divider, b, more] = [
+    cell('<h2 role="heading"><span>Who to follow</span></h2>'),
+    cell('<div data-testid="UserCell">Account A</div>'),
+    cell('<hr>'),
+    cell('<div data-testid="UserCell">Account B</div>'),
+    cell('<a href="/i/connect_people">Show more</a>'),
+  ];
+  const entries = [
+    { node: plainPost, post: true }, ...[heading, a, divider, b, more].map((node) => ({ node, post: false })),
+    { node: plainPost, post: true },
+  ];
+  const hidden = masonry.suggestionRun(entries);
+  assert(hidden.size === 5, `${hidden.size} of 5 module cells were hidden around the inert cell`);
+  assert(!hidden.has(plainPost), 'a post was hidden with the module');
+  return '5 of 5 hidden across a spacer';
+});
+
+check('a skipped zero-height cell is not a run boundary', () => {
+  const state = masonry.createMasonryLayout();
+  const items = [
+    { key: 'post:1', height: 100 }, { key: 'post:2', height: 250 }, { key: 'post:3', height: 80 },
+    { key: 'cell:module', height: 0, fullRow: true }, { key: 'post:4', height: 90 },
+  ];
+  for (const item of items) state.measure(item.key, item.height, WIDTH, Boolean(item.fullRow), COLUMNS);
+  state.update(items, WIDTH, COLUMNS);
+  state.startRun('cell:module');
+  const layout = state.update(items, WIDTH, COLUMNS);
+  assert(layout.positions[4].top === 92,
+    `the post after the module starts at ${layout.positions[4].top}, expected 92 (no leveling)`);
+  return show(layout);
+});
+
+check('the Spanish module label is recognized', () => {
+  const heading = cell('<h2 role="heading"><span>A quién seguir</span></h2>'),
+    footer = cell('<a href="/i/connect_people">Mostrar más</a>');
+  assert(masonry.isSuggestionCell(heading), 'the Spanish heading is not recognized');
+  const hidden = masonry.suggestionRun([{ node: heading, post: false }, { node: footer, post: false }]);
+  assert(hidden.size === 2, `${hidden.size} of 2 Spanish module cells were hidden`);
+  return 'heading and footer recognized';
+});
+
 check('cell identity survives the round that produced it', () => {
   assert(typeof masonry.createCellIdentities === 'function',
     'createCellIdentities is missing — each round mints a fresh Symbol for unmatched cells');
