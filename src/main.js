@@ -952,12 +952,38 @@ function getTweetPermalink(tweetElement, { ownOnly = false } = {}) {
   return candidates[0].url;
 }
 
+// The first post in view. The post shortcuts act on this one when focus is not
+// inside a post: a click on our own panel, the tray or a page link leaves focus
+// on a control that owns no post, and dropping the key there made the shortcut
+// look dead until the user clicked a post again.
+function firstPostInView() {
+  const scope = document.querySelector('[data-testid="primaryColumn"]') || document.querySelector('main') || document;
+  const timeline = scope.querySelector('[aria-label^="Timeline:"]') || scope;
+  for (const article of timeline.querySelectorAll('article')) {
+    if (!(article instanceof HTMLElement) || article.parentElement?.closest('article') ||
+        isArticleReadView(article) || isInsideEmbeddedTweet(article) ||
+        article.closest('aside, [data-testid="sidebarColumn"], dialog, [role="dialog"], [role="alertdialog"]') ||
+        !getTweetPermalink(article, { ownOnly: true })) continue;
+    const rect = article.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0 || rect.bottom <= 0 || rect.top >= window.innerHeight) continue;
+    let hidden = false;
+    for (let node = /** @type {HTMLElement | null} */ (article); node; node = node.parentElement) {
+      const style = window.getComputedStyle(node);
+      if (node.hidden || node.hasAttribute('inert') || node.getAttribute('aria-hidden') === 'true' ||
+          style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' ||
+          style.opacity === '0') { hidden = true; break; }
+    }
+    if (!hidden) return article;
+  }
+  return null;
+}
+
 /** @param {KeyboardEvent} event */
 function getFocusedShortcutPost(event) {
+  // The only reason to stay out of the way is that the user is typing.
+  if (isShortcutControl(event)) return;
   const focused = document.activeElement;
-  const editorSelector = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]';
-  if (!(focused instanceof Element) || focused.closest(editorSelector) ||
-      (event.target instanceof Element && event.target.closest(editorSelector))) return;
+  if (!(focused instanceof Element)) return;
 
   let article = focused.closest('article');
   if (!article && focused.matches('[data-testid="cellInnerDiv"]')) {
@@ -1071,7 +1097,12 @@ function onPostShortcut(event) {
   const background = key === 'w';
   if (!['w', 'v', 'c'].includes(key) || event.shiftKey || event.ctrlKey || event.metaKey ||
       event.altKey || event.isComposing || event.keyCode === 229 || event.repeat || event.defaultPrevented) return;
-  const article = getFocusedShortcutPost(event);
+  if (isShortcutControl(event)) return;
+  // Our full-width navigation drawer covers the feed, so no post is in view.
+  if (document.querySelector('.xps-nav-open')) return;
+  // A control that owns no post (our panel, the tray, a page link) is not a
+  // reason to drop the key: use the post in view. j/k keep their own rule.
+  const article = getFocusedShortcutPost(event) ?? firstPostInView();
   if (!article) return;
 
   if (!background) {
@@ -1692,6 +1723,9 @@ async function onSaveButtonClick(event) {
   event.stopPropagation();
 
   const button = event.currentTarget;
+  // A pointer click must not leave the page focused on our own button. Keyboard
+  // activation keeps focus, so Enter still works on it.
+  const releaseFocus = event.detail > 0;
   let tweetElement = button.closest('article') || button.closest('div[data-testid="cellInnerDiv"]');
 
   if (!tweetElement) {
@@ -1730,6 +1764,7 @@ async function onSaveButtonClick(event) {
     }
   } finally {
     button.disabled = wasDisabled;
+    if (releaseFocus && document.activeElement === button) button.blur();
   }
 }
 

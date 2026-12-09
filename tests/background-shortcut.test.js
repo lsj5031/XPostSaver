@@ -472,6 +472,64 @@ describe.each([['source', source], ['generated userscript', bundle]])('%s backgr
     expect(open).toHaveBeenCalledExactlyOnceWith('https://x.com/person/status/123', { active: false, insert: true, setParent: true });
   });
 
+  it('keeps the shortcuts working from our buttons and plain page elements', async () => {
+    const { document, key, open } = setup(post('123', '<div data-testid="tweetText">Text</div>' + bar));
+    await vi.waitFor(() => expect(document.querySelector('.xps-save-btn')).not.toBeNull());
+    const article = document.querySelector('article');
+    article.getBoundingClientRect = () => ({ top:0, bottom:200, left:0, right:600, width:600, height:200 });
+    const save = document.querySelector('.xps-save-btn');
+    const clicked = vi.fn();
+    save.addEventListener('click', clicked);
+    // Controls outside any post, like our panel and a link in X's own UI.
+    const outside = document.createElement('button');
+    const link = document.createElement('a');
+    link.href = '/home';
+    document.body.append(outside, link);
+
+    for (const target of [save, outside, link]) {
+      target.focus();
+      expect(document.activeElement).toBe(target);
+      expect(key({ key: 'v' }).defaultPrevented).toBe(true);
+      // The Save click disables the button while it works; wait for the click.
+      await vi.waitFor(() => expect(clicked).toHaveBeenCalledTimes([save, outside, link].indexOf(target) + 1));
+      await vi.waitFor(() => expect(save.disabled).toBe(false));
+    }
+    link.focus();
+    expect(key().defaultPrevented).toBe(true);
+    expect(open).toHaveBeenCalledExactlyOnceWith('https://x.com/person/status/123',
+      { active:false, insert:true, setParent:true });
+  });
+
+  it('stays quiet while the user types, even with a post in view', async () => {
+    const { document, key, open } = setup(post('123', '<div data-testid="tweetText">Text</div>' + bar) +
+      '<input><div contenteditable="true" tabindex="0">Draft</div>' +
+      '<div data-testid="tweetTextarea_0" role="textbox" tabindex="0"></div>' +
+      '<div role="dialog"><button>Inside</button></div>');
+    await vi.waitFor(() => expect(document.querySelector('.xps-save-btn')).not.toBeNull());
+    document.querySelector('article').getBoundingClientRect = () =>
+      ({ top:0, bottom:200, left:0, right:600, width:600, height:200 });
+    const clicked = vi.fn();
+    document.querySelectorAll('.xps-save-btn, .xps-fact-btn').forEach((button) => button.addEventListener('click', clicked));
+    for (const selector of ['input', 'div[contenteditable="true"]', '[role="textbox"]', '[role="dialog"] button']) {
+      document.querySelector(selector).focus();
+      expect(document.activeElement).toBe(document.querySelector(selector));
+      for (const shortcut of shortcuts) expect(key(shortcut).defaultPrevented).toBe(false);
+    }
+    expect(clicked).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('hands focus back after a pointer click on our save button', async () => {
+    const { document } = setup(post('123', '<div data-testid="tweetText">Text</div>' + bar));
+    await vi.waitFor(() => expect(document.querySelector('.xps-save-btn')).not.toBeNull());
+    const save = document.querySelector('.xps-save-btn');
+    save.focus();
+    expect(document.activeElement).toBe(save);
+    save.dispatchEvent(new window.MouseEvent('click', { detail:1, bubbles:true, cancelable:true }));
+    await vi.waitFor(() => expect(document.activeElement).not.toBe(save));
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it('shows a useful missing-API error without intercepting the key when unavailable', () => {
     const { document, key, open } = setup();
     delete window.GM_openInTab;
