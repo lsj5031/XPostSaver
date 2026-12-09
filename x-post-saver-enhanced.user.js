@@ -2470,6 +2470,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       else schedule();
     }, { passive: true });
     window.addEventListener("popstate", wake);
+    document.addEventListener("focusout", wake);
     window.setInterval(() => {
       if (lastRoute !== location.pathname + location.search || active && !active.isConnected) wake();
     }, 350);

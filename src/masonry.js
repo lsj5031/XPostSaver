@@ -999,6 +999,9 @@ export function initMasonry({ read, write, permalink }) {
     else schedule();
   }, { passive: true });
   window.addEventListener('popstate', wake);
+  // A blur turns a focused composer back into a candidate for hiding, and a
+  // zero-height band left as is can stay stale.
+  document.addEventListener('focusout', wake);
   // No history/global monkey patch. Also catches pushState and delayed mounts.
   window.setInterval(() => { if (lastRoute !== location.pathname + location.search || (active && !active.isConnected)) wake(); }, 350);
   schedule();
