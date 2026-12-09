@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.10
+
+- Hide the inline composer cell from the masonry timeline — an empty
+  inline **What’s happening** box no longer leaves a full-width band in
+  the columns. A composer holding a draft (text typed in the textarea
+  fallback, emoji-only content, or an attachment/poll) or with focus
+  stays on screen.
+- Keep the post shortcuts working after a click: **v**/**c**/**w** now
+  act on the first post in view when focus sits on a control that owns
+  no post, using the same visibility test as **j**/**k**, and stay out
+  of open modals and the open navigation drawer.
+
 ## 0.6.9
 
 - Hide the inline **Who to follow** module from the masonry timeline — its
