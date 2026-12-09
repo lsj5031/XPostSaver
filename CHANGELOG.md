@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.14
+
+- Fix the last composer remnant in masonry view: X renders every media
+  carousel as a tabless `role="tablist"`, and the composer's own toolbar
+  holds an empty one, which stopped the section climb above the textbox
+  wrapper — hiding the textbox but leaving the avatar/toolbar row on
+  screen. Only a tablist that owns tabs (the For you / Following header)
+  ends the climb now.
+
 ## 0.6.13
 
 - Hide the inline composer in masonry view for real: it sits in its own

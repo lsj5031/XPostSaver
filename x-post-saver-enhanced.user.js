@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Post Saver (Enhanced)
 // @namespace    http://tampermonkey.net/
-// @version      0.6.13
+// @version      0.6.14
 // @updateURL    https://raw.githubusercontent.com/lsj5031/XPostSaver/master/x-post-saver-enhanced.user.js
 // @downloadURL  https://raw.githubusercontent.com/lsj5031/XPostSaver/master/x-post-saver-enhanced.user.js
 // @description  Adds local Save and Chinese fact-check buttons to posts on X.com; clicking 核查 automatically sends the selected post to Grok Auto (also at the top of long-form articles). Saved posts are stored locally and can be exported as JSONL (NDJSON). UI is set in Ioskeley Mono (OFL, ahatem/IoskeleyMono), embedded as a subset.
@@ -1669,7 +1669,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     if (!box) return null;
     let section = box;
     for (let node = box.parentElement; node; node = node.parentElement) {
-      if (node.querySelector("article") || node.querySelector('[role="tablist"]') || container && node.contains(container)) break;
+      if (node.querySelector("article") || node.querySelector('[role="tablist"] [role="tab"]') || container && node.contains(container)) break;
       section = node;
       if (node === root) break;
     }
