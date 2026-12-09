@@ -1062,7 +1062,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
   __name(initMasonryNavigation, "initMasonryNavigation");
 
   // src/masonry.css
-  var masonry_default = '.xps-masonry-container {\n  display: block !important;\n  position: relative !important;\n  height: var(--xps-feed-height, auto) !important;\n  min-height: 0 !important;\n  padding: 0 !important;\n  overflow-anchor: none;\n}\n.xps-masonry-container > .xps-masonry-item {\n  position: absolute !important;\n  top: 0 !important;\n  left: 0 !important;\n  right: auto !important;\n  bottom: auto !important;\n  transform: translate(var(--xps-card-x, 0px), var(--xps-card-y, 0px)) !important;\n  width: var(--xps-card-width) !important;\n  max-width: var(--xps-card-width) !important;\n  height: auto !important;\n  min-height: 0 !important;\n  max-height: none !important;\n  margin: 0 !important;\n  box-sizing: border-box !important;\n  min-width: 0 !important;\n}\n.xps-masonry-item img, .xps-masonry-item video { max-width: 100%; }\n.xps-masonry-item :is(article[role="article"], [data-testid="tweet"]) {\n  max-width: 100% !important;\n  box-sizing: border-box;\n}\n.xps-masonry-item > article, .xps-masonry-item > [data-testid="tweet"] {\n  width: 100% !important;\n  max-width: none !important;\n  box-sizing: border-box;\n}\n';
+  var masonry_default = '.xps-masonry-container {\n  display: block !important;\n  position: relative !important;\n  height: var(--xps-feed-height, auto) !important;\n  min-height: 0 !important;\n  padding: 0 !important;\n  overflow-anchor: none;\n}\n.xps-masonry-container > .xps-masonry-item {\n  position: absolute !important;\n  top: 0 !important;\n  left: 0 !important;\n  right: auto !important;\n  bottom: auto !important;\n  transform: translate(var(--xps-card-x, 0px), var(--xps-card-y, 0px)) !important;\n  width: var(--xps-card-width) !important;\n  max-width: var(--xps-card-width) !important;\n  height: auto !important;\n  min-height: 0 !important;\n  max-height: none !important;\n  margin: 0 !important;\n  box-sizing: border-box !important;\n  min-width: 0 !important;\n}\n/* The inline "Who to follow" module is not a card: hide it and give its band no height. */\n.xps-masonry-container > .xps-masonry-skip { display: none !important; }\n.xps-masonry-item img, .xps-masonry-item video { max-width: 100%; }\n.xps-masonry-item :is(article[role="article"], [data-testid="tweet"]) {\n  max-width: 100% !important;\n  box-sizing: border-box;\n}\n.xps-masonry-item > article, .xps-masonry-item > [data-testid="tweet"] {\n  width: 100% !important;\n  max-width: none !important;\n  box-sizing: border-box;\n}\n';
 
   // src/masonry-debug.js
   var JOURNAL_KEY = "xpsMasonryJournal";
@@ -1559,6 +1559,47 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     return false;
   }
   __name(isPromotedCell, "isPromotedCell");
+  var SUGGEST_MARKER = '[data-testid="whoToFollow"], [data-testid="suggestedUsers"]';
+  var SUGGEST_HEADING = '[role="heading"], h1, h2, h3, h4, h5, h6';
+  var SUGGEST_LABEL = /^(?:who to follow|people to follow|suggested (?:accounts|for you)|推荐关注|关注推荐|你可能认识的人)$/i;
+  var SUGGEST_ACTION = /^(?:show more|show \d+ more|查看更多|显示更多)$/i;
+  var cellText = /* @__PURE__ */ __name((node) => (node.textContent ?? "").replace(/\s+/g, " ").trim(), "cellText");
+  var mentionLabel = /* @__PURE__ */ __name((value) => SUGGEST_LABEL.test(String(value ?? "").trim()), "mentionLabel");
+  function isSuggestionCell(cell) {
+    if (!cell || typeof cell.querySelector !== "function") return false;
+    if (typeof cell.matches === "function" && cell.matches(SUGGEST_MARKER)) return true;
+    if (cell.querySelector(SUGGEST_MARKER)) return true;
+    for (const node of [cell, ...cell.querySelectorAll("[aria-label]")]) {
+      if (mentionLabel(node.getAttribute?.("aria-label"))) return true;
+    }
+    for (const heading of cell.querySelectorAll(SUGGEST_HEADING)) {
+      const text2 = cellText(heading);
+      if (text2.length <= 40 && mentionLabel(text2)) return true;
+    }
+    return false;
+  }
+  __name(isSuggestionCell, "isSuggestionCell");
+  function isSuggestionRow(node) {
+    if (!node || typeof node.querySelector !== "function") return false;
+    if (typeof node.matches === "function" && node.matches('[data-testid="UserCell"]')) return true;
+    if (node.querySelector('[data-testid="UserCell"]')) return true;
+    const text2 = cellText(node);
+    return text2.length > 0 && text2.length <= 40 && SUGGEST_ACTION.test(text2);
+  }
+  __name(isSuggestionRow, "isSuggestionRow");
+  function suggestionRun(cells) {
+    const hidden = /* @__PURE__ */ new Set();
+    cells.forEach((cell, i) => {
+      if (cell.post || !isSuggestionCell(cell.node)) return;
+      hidden.add(cell.node);
+      for (let j = i + 1; j < cells.length; j++) {
+        if (cells[j].post || !isSuggestionRow(cells[j].node)) break;
+        hidden.add(cells[j].node);
+      }
+    });
+    return hidden;
+  }
+  __name(suggestionRun, "suggestionRun");
   function createCellIdentities() {
     const ids = /* @__PURE__ */ new WeakMap();
     let minted = 0;
@@ -1877,7 +1918,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     }
     __name(release, "release");
     function clearChild(child) {
-      child.classList.remove("xps-masonry-item");
+      child.classList.remove("xps-masonry-item", "xps-masonry-skip");
       for (const name of ["--xps-card-x", "--xps-card-y", "--xps-card-width"]) child.style.removeProperty(name);
     }
     __name(clearChild, "clearChild");
@@ -2138,6 +2179,10 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       const cardWidth = masonryCardWidth(width, columns);
       const keyAliases = [];
       const probeOn = probe.on();
+      const skip = suggestionRun(children.map((child) => ({
+        node: child,
+        post: child.matches(POST) || outerPosts(child).length > 0
+      })));
       const domCells = children.map((child) => {
         const posts = child.matches(POST) ? [child] : outerPosts(child);
         const post = posts[0];
@@ -2147,7 +2192,11 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
           /** @type {Element} */
           child
         );
-        const fullRow = !post && !promoted;
+        const skipped = skip.has(
+          /** @type {Element} */
+          child
+        );
+        const fullRow = skipped || !post && !promoted;
         const knownKey = cellIds.peek(
           /** @type {Element} */
           child
@@ -2158,8 +2207,8 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
           ""
         );
         if (knownKey && knownKey !== key && knownKey.startsWith("cell:")) keyAliases.push([knownKey, key]);
-        const item = { key, fullRow, promoted };
-        return { child, item, id, post: !!post, postCount: posts.length, fullRow, promoted };
+        const item = { key, fullRow, promoted, skip: skipped };
+        return { child, item, id, post: !!post, postCount: posts.length, fullRow, promoted, skip: skipped };
       });
       let rendered = bridge?.rendered;
       const committedOffsets = /* @__PURE__ */ new Map();
@@ -2244,10 +2293,12 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         layoutChanged = true;
       }, "positionStyle");
       const wanted = /* @__PURE__ */ new Set();
-      cells.forEach(({ child, fullRow }) => {
+      cells.forEach(({ child, fullRow, skip: skip2 }) => {
+        child.classList.toggle("xps-masonry-skip", Boolean(skip2));
+        wanted.add(child);
+        if (skip2) return;
         if (!child.classList.contains("xps-masonry-item")) child.classList.add("xps-masonry-item");
         positionStyle(child, "--xps-card-width", `${fullRow ? width : cardWidth}px`);
-        wanted.add(child);
       });
       for (const child of observed) if (!wanted.has(child)) {
         resize.unobserve(child);
@@ -2258,8 +2309,12 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         observed.add(child);
         resize.observe(child, { box: "border-box" });
       }
-      cells.forEach(({ child, item, fullRow }) => {
+      cells.forEach(({ child, item, fullRow, skip: skip2 }) => {
         if (!item) return;
+        if (skip2) {
+          renderer.measure(item.key, 0, width, true, columns);
+          return;
+        }
         const rect = child.getBoundingClientRect();
         const height = Math.ceil(rect.height);
         if (Number.isFinite(height) && height >= 0) renderer.measure(item.key, height, width, fullRow, columns);
@@ -2272,7 +2327,8 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       } : layout;
       const geometryChanged = bridge && (geometry.positions.length !== bridge.geometry.positions.length || geometry.positions.some((p, i) => p.top !== bridge.geometry.positions[i].top || geometry.heights[i] !== bridge.geometry.heights[i]));
       const positions = new Map(items.map((item, i) => [item.key, layout.positions[i]]));
-      cells.forEach(({ child, item }) => {
+      cells.forEach(({ child, item, skip: skip2 }) => {
+        if (skip2) return;
         const position = item && positions.get(item.key);
         if (!position) return;
         cellGeometry.set(child, { ...cellGeometry.get(child), paintedKey: item.key });
