@@ -218,6 +218,25 @@ export function composeCells(nodes) {
   return hidden;
 }
 
+// The inline composer is not a timeline cell: on the home feed it sits in its
+// own section above the timeline list, outside the masonry container, so the
+// cell scan never reaches it. Its section is the highest ancestor of its box
+// that still holds no post, no tabs and not the container itself.
+/** @param {Element} root @param {Element|null} [container] @returns {Element|null} */
+export function inlineComposerSection(root, container = null) {
+  const box = [...root.querySelectorAll(COMPOSE_BOX)].find((node) =>
+    !node.closest('article, dialog, [role="dialog"]'));
+  if (!box) return null;
+  let section = box;
+  for (let node = box.parentElement; node; node = node.parentElement) {
+    if (node.querySelector('article') || node.querySelector('[role="tablist"]') ||
+        (container && node.contains(container))) break;
+    section = node;
+    if (node === root) break;
+  }
+  return section;
+}
+
 // A DOM cell keeps one identity for as long as it stays the same card. X reuses
 // wrappers and a permalink can arrive a round late, so an identity minted per
 // round (a fresh Symbol) filed this card's measurement under a key that no
@@ -451,6 +470,7 @@ export function initMasonry({ read, write, permalink }) {
   let cellGeometry = new WeakMap();
   const cellIds = createCellIdentities();
   let activeRoute = '';
+  let hiddenComposer = null;
   let rejected = new WeakMap();
   let status = 'waiting for feed';
   let retryContainer = null, retryCount = 0, retryTimer = 0;
@@ -503,7 +523,25 @@ export function initMasonry({ read, write, permalink }) {
     return Object.assign(target, source, fields);
   }
 
+  // Hide the inline composer section while masonry owns the feed and the
+  // composer is empty; release it again when masonry lets go or a draft appears.
+  function syncComposer(container) {
+    const primary = document.querySelector('[data-testid="primaryColumn"]');
+    const section = primary ? inlineComposerSection(primary, container) : null;
+    if (hiddenComposer && hiddenComposer !== section) clearComposer();
+    if (!section || section === primary) return;
+    const hide = !isComposeWriting(section);
+    section.classList.toggle('xps-masonry-composer-skip', hide);
+    hiddenComposer = hide ? section : null;
+  }
+
+  function clearComposer() {
+    hiddenComposer?.classList.remove('xps-masonry-composer-skip');
+    hiddenComposer = null;
+  }
+
   function release() {
+    clearComposer();
     if (refreshFrame) cancelAnimationFrame(refreshFrame);
     refreshFrame = 0;
     window.clearTimeout(fetchTimer);
@@ -782,6 +820,7 @@ export function initMasonry({ read, write, permalink }) {
     // same way and measures as a zero-height band, so the posts move up to the
     // container top with no gap.
     for (const child of composeCells(children)) skip.add(child);
+    syncComposer(container);
     const domCells = children.map((child) => {
       const posts = postsOf.get(child) ?? [];
       const post = posts[0];

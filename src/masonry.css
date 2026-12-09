@@ -25,6 +25,7 @@
 /* The inline "Who to follow" module and the inline home composer are not
    cards: hide them and give their bands no height. */
 .xps-masonry-container > .xps-masonry-skip { display: none !important; }
+.xps-masonry-composer-skip { display: none !important; }
 .xps-masonry-item img, .xps-masonry-item video { max-width: 100%; }
 .xps-masonry-item :is(article[role="article"], [data-testid="tweet"]) {
   max-width: 100% !important;

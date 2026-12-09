@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { composeCells, createCellIdentities, createMasonryLayout, isComposeCell, isPromotedCell, isSuggestionCell, masonryColumnCount, masonryEntry, matchMasonryCells, masonryPositions, masonryWindow, outerPosts, suggestionRun } from '../src/masonry.js';
+import { composeCells, createCellIdentities, createMasonryLayout, isComposeCell, inlineComposerSection, isPromotedCell, isSuggestionCell, masonryColumnCount, masonryEntry, matchMasonryCells, masonryPositions, masonryWindow, outerPosts, suggestionRun } from '../src/masonry.js';
 
 describe('standalone masonry', () => {
   it('keeps the Auto width thresholds and caps only when a limit is selected', () => {
@@ -168,6 +168,21 @@ describe('inline composer cell', () => {
       <div id="reply"><article role="article"><div data-testid="tweetTextarea_0" aria-label="Post your reply"></div></article></div>`);
     expect([own, post, quoted, dialog, reply].map(isComposeCell)).toEqual([true, false, false, false, false]);
     expect([...composeCells([own, post, quoted, dialog, reply])]).toEqual([own]);
+  });
+  it('finds the composer section above the timeline list, outside the container', () => {
+    const fixture = (text = '') => `<main data-testid="primaryColumn"><div>
+      <header><div role="tablist"></div></header>
+      <section id="composer"><div><span>avatar</span><div><div data-testid="tweetTextarea_0" role="textbox" contenteditable="true">${text}</div><button data-testid="tweetButtonInline">Post</button></div></div></section>
+      <div id="timeline"><article></article><article></article></div>
+    </div></main>`;
+    const [root] = nodes(fixture());
+    const section = inlineComposerSection(root, root.querySelector('#timeline'));
+    expect(section.id).toBe('composer');
+    expect(isComposeCell(section)).toBe(true);
+    const [draftRoot] = nodes(fixture('Half a draft'));
+    const draftSection = inlineComposerSection(draftRoot, draftRoot.querySelector('#timeline'));
+    expect(draftSection.id).toBe('composer');
+    expect(isComposeCell(draftSection)).toBe(false);
   });
   it('hides an empty composer that still shows its toolbar and empty media shelf', () => {
     const [bare] = nodes(`<div><div data-testid="tweetTextarea_0" role="textbox"></div><button data-testid="tweetButtonInline">Post</button><button data-testid="composePoll" aria-label="Add poll"></button><div data-testid="attachments"></div></div>`);
