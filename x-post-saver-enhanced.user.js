@@ -1561,10 +1561,18 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
   __name(isPromotedCell, "isPromotedCell");
   var SUGGEST_MARKER = '[data-testid="whoToFollow"], [data-testid="suggestedUsers"]';
   var SUGGEST_HEADING = '[role="heading"], h1, h2, h3, h4, h5, h6';
-  var SUGGEST_LABEL = /^(?:who to follow|people to follow|suggested (?:accounts|for you)|推荐关注|关注推荐|你可能认识的人)$/i;
-  var SUGGEST_ACTION = /^(?:show more|show \d+ more|查看更多|显示更多)$/i;
+  var SUGGEST_LABEL = /^(?:who to follow|people to follow|suggested (?:accounts|for you)|推荐关注|关注推荐|你可能认识的人|a qui[eé]n seguir|personas a seguir|cuentas sugeridas|sugerencias para ti|quem seguir|pessoas para seguir|contas sugeridas|qui suivre|suggestions pour vous|wem folgen|vorgeschlagene konten)$/i;
+  var SUGGEST_ACTION = /^(?:show more|show \d+ more|查看更多|显示更多|mostrar m[aá]s|ver m[aá]s|mostrar mais|ver mais|afficher plus|voir plus|mehr anzeigen)$/i;
+  var SUGGEST_LOADING = '[role="progressbar"], [data-testid="loader"]';
   var cellText = /* @__PURE__ */ __name((node) => (node.textContent ?? "").replace(/\s+/g, " ").trim(), "cellText");
   var mentionLabel = /* @__PURE__ */ __name((value) => SUGGEST_LABEL.test(String(value ?? "").trim()), "mentionLabel");
+  function isSuggestionInert(node) {
+    if (!node || typeof node.querySelector !== "function") return false;
+    if (node.querySelector(SUGGEST_LOADING)) return false;
+    if (node.querySelector('[data-testid="UserCell"]')) return false;
+    return cellText(node) === "";
+  }
+  __name(isSuggestionInert, "isSuggestionInert");
   function isSuggestionCell(cell) {
     if (!cell || typeof cell.querySelector !== "function") return false;
     if (typeof cell.matches === "function" && cell.matches(SUGGEST_MARKER)) return true;
@@ -1589,14 +1597,32 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
   __name(isSuggestionRow, "isSuggestionRow");
   function suggestionRun(cells) {
     const hidden = /* @__PURE__ */ new Set();
+    const row = /* @__PURE__ */ __name((cell) => !cell.post && isSuggestionRow(cell.node), "row");
+    const inert = /* @__PURE__ */ __name((cell) => !cell.post && !isSuggestionRow(cell.node) && isSuggestionInert(cell.node), "inert");
     cells.forEach((cell, i) => {
       if (cell.post || !isSuggestionCell(cell.node)) return;
       hidden.add(cell.node);
       for (let j = i + 1; j < cells.length; j++) {
-        if (cells[j].post || !isSuggestionRow(cells[j].node)) break;
-        hidden.add(cells[j].node);
+        if (cells[j].post) break;
+        if (row(cells[j])) {
+          hidden.add(cells[j].node);
+          continue;
+        }
+        if (inert(cells[j])) continue;
+        break;
       }
     });
+    let group = [];
+    const flush = /* @__PURE__ */ __name(() => {
+      if (group.some(row)) for (const cell of group) hidden.add(cell.node);
+      group = [];
+    }, "flush");
+    for (const cell of cells) {
+      if (cell.post || isSuggestionCell(cell.node)) flush();
+      else if (row(cell) || inert(cell)) group.push(cell);
+      else flush();
+    }
+    flush();
     return hidden;
   }
   __name(suggestionRun, "suggestionRun");
@@ -1624,7 +1650,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     const placed = [];
     const cardWidth = masonryCardWidth(width, columns, gap);
     const positions = heights.map((height, index) => {
-      if (boundaries.has(index)) bottoms.fill(Math.max(...bottoms));
+      if (boundaries.has(index) && height) bottoms.fill(Math.max(...bottoms));
       if (fullRows.has(index)) {
         const top2 = Math.max(...bottoms);
         if (height) bottoms.fill(top2 + height + gap);
@@ -1664,9 +1690,10 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         const fullRows = /* @__PURE__ */ new Set(), boundaries = /* @__PURE__ */ new Set();
         const heights = items.map((item, i) => {
           if (measurements.get(item.key)?.fullRow ?? placements.get(item.key)?.fullRow ?? item.fullRow) fullRows.add(i);
-          const placed = placements.get(item.key);
-          if (placed?.boundary) boundaries.add(i);
-          return measurements.get(item.key)?.height ?? (placed?.committed ? placed.height : void 0) ?? item.height ?? 320;
+          return measurements.get(item.key)?.height ?? (placements.get(item.key)?.committed ? placements.get(item.key)?.height : void 0) ?? item.height ?? 320;
+        });
+        items.forEach((item, i) => {
+          if (placements.get(item.key)?.boundary && heights[i]) boundaries.add(i);
         });
         const layout = masonryPositions(
           heights,
@@ -2179,12 +2206,13 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       const cardWidth = masonryCardWidth(width, columns);
       const keyAliases = [];
       const probeOn = probe.on();
+      const postsOf = new Map(children.map((child) => [child, child.matches(POST) ? [child] : outerPosts(child)]));
       const skip = suggestionRun(children.map((child) => ({
         node: child,
-        post: child.matches(POST) || outerPosts(child).length > 0
+        post: (postsOf.get(child) ?? []).length > 0
       })));
       const domCells = children.map((child) => {
-        const posts = child.matches(POST) ? [child] : outerPosts(child);
+        const posts = postsOf.get(child) ?? [];
         const post = posts[0];
         const url = post && permalink(post);
         const id = url && /\/status\/(\d+)/.exec(url)?.[1];
@@ -2277,7 +2305,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       const feedTop = container.getBoundingClientRect().top;
       for (let i = 0; bridge && i < items.length; i++) {
         const item = items[i];
-        if (!mounted.has(item.key)) continue;
+        if (item.skip || !mounted.has(item.key)) continue;
         if (i && !renderer.hasMeasurement(item.key) && !renderer.hasMeasurement(items[i - 1].key) && !mounted.has(items[i - 1].key)) renderer.startRun(item.key);
         const child = mounted.get(item.key);
         const painted = observed.has(child) && child.style.getPropertyValue("--xps-card-y") !== "" && cellGeometry.get(child)?.paintedKey === item.key;
