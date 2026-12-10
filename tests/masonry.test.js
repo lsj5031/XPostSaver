@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { composeCells, createCellIdentities, createMasonryLayout, isComposeCell, inlineComposerSection, isPromotedCell, isSuggestionCell, masonryColumnCount, masonryEntry, matchMasonryCells, masonryPositions, masonryWindow, outerPosts, suggestionRun } from '../src/masonry.js';
+import { composeCells, createCellIdentities, createMasonryLayout, isComposeCell, inlineComposerSection, isPromotedCell, isSuggestionCell, masonryColumnCount, masonryEntry, matchMasonryCells, masonryPositions, masonryWindow, outerPosts, quotedStatusId, suggestionRun } from '../src/masonry.js';
 
 describe('standalone masonry', () => {
   it('keeps the Auto width thresholds and caps only when a limit is selected', () => {
@@ -253,6 +253,50 @@ describe('inline composer cell', () => {
     // Every post below keeps the place it had without the cell, one level up.
     expect(withCell.positions.slice(1)).toEqual(without.positions);
     expect(withCell.height).toBe(without.height);
+  });
+});
+
+describe('quote grouping', () => {
+  const hrefPermalink = (el) => el.querySelector?.('a[href*="/status/"]')?.getAttribute('href') ?? null;
+  it('reads the quoted id from an embedded tweet and ignores plain posts', () => {
+    const dom = new JSDOM(`<article id="q"><a href="/person/status/111"><time></time></a>
+      <div data-testid="embeddedTweet"><article><a href="/quoted/status/222"><time></time></a><div data-testid="tweetText">quoted</div></article></div></article>
+      <article id="plain"><a href="/person/status/333"><time></time></a><div data-testid="tweetText">plain</div></article>`);
+    const doc = dom.window.document;
+    expect(quotedStatusId(doc.getElementById('q'), '111', hrefPermalink)).toBe('222');
+    expect(quotedStatusId(doc.getElementById('plain'), '333', hrefPermalink)).toBeNull();
+    expect(quotedStatusId(doc.getElementById('q'), '', hrefPermalink)).toBeNull();
+  });
+  it('reads a condensed quote card without a nested article', () => {
+    const dom = new JSDOM(`<article id="q"><a href="/person/status/111"><time></time></a>
+      <div data-testid="testCondensedMedia"><a href="/quoted/status/444"></a><div data-testid="tweetText">quoted</div></div></article>`);
+    expect(quotedStatusId(dom.window.document.getElementById('q'), '111', hrefPermalink)).toBe('444');
+  });
+  it('packs linked posts as one unit in a single column', () => {
+    const result = masonryPositions([100, 250, 80, 90], 2, 652, 12, new Set(), [], new Set(), [[1, 2]]);
+    expect(result.columns).toEqual([0, 1, 1, 0]);
+    expect(result.positions[2]).toEqual({ top: 262, left: 332, width: 320 });
+  });
+  it('keeps a quoting post and its quoted post adjacent through the layout', () => {
+    const state = createMasonryLayout();
+    const items = [
+      { key:'post:1', height:100 }, { key:'post:2', height:250, quotes:'3' },
+      { key:'post:3', height:80 }, { key:'post:4', height:90 },
+    ];
+    for (const item of items) state.measure(item.key, item.height, 652, false);
+    state.update(items, 652);
+    const layout = state.update(items, 652);
+    expect(layout.columns).toEqual([0, 1, 1, 0]);
+    expect(layout.positions[2].top).toBe(layout.positions[1].top + 250 + 12);
+  });
+  it('packs normally when the quoted post is not loaded', () => {
+    const state = createMasonryLayout();
+    const items = [{ key:'post:2', height:250, quotes:'999' }, { key:'post:1', height:100 }];
+    for (const item of items) state.measure(item.key, item.height, 652, false);
+    state.update(items, 652);
+    const layout = state.update(items, 652);
+    expect(layout.columns).toEqual([0, 1]);
+    expect(layout.positions[1]).toEqual({ top: 0, left: 332, width: 320 });
   });
 });
 

@@ -287,6 +287,26 @@ check('the composer stays while a post is being written', () => {
   return 'draft kept, empty cell hidden';
 });
 
+check('a quoting post and the post it quotes pack as one unit', () => {
+  const state = masonry.createMasonryLayout();
+  const items = [
+    { key: 'post:1', height: 100 },
+    { key: 'post:2', height: 250, quotes: '3' },
+    { key: 'post:3', height: 80 },
+    { key: 'post:4', height: 90 },
+  ];
+  for (const item of items) state.measure(item.key, item.height, WIDTH, false, COLUMNS);
+  state.update(items, WIDTH, COLUMNS);
+  const layout = state.update(items, WIDTH, COLUMNS);
+  assert(layout.columns[1] === layout.columns[2],
+    `quoted pair split across columns ${layout.columns}`);
+  assert(layout.positions[2].top === layout.positions[1].top + 250 + GAP,
+    `quoted post is not directly below its quoting post: ${JSON.stringify(layout.positions)}`);
+  const holes = detectGaps(layout, GAP + 1);
+  assert(holes.length === 0, `quote unit left a hole: ${JSON.stringify(holes)}`);
+  return show(layout);
+});
+
 check('cell identity survives the round that produced it', () => {
   assert(typeof masonry.createCellIdentities === 'function',
     'createCellIdentities is missing — each round mints a fresh Symbol for unmatched cells');

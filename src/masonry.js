@@ -60,6 +60,48 @@ export function isPromotedCell(cell) {
   return false;
 }
 
+// A quoting post embeds the quoted post (a nested article, an embedded-tweet
+// container, or a role="link" quote card). Return the quoted post's status id
+// when this post quotes a different one, so the layout can keep the pair
+// together as one unit instead of packing them into distant columns. The
+// injected own-only permalink resolves a nested article's own link when it
+// can; embedded containers are read by their status links directly, because
+// the own-only permalink deliberately excludes them. Cached per post element
+// and keyed by the post's own id, so a recycled node carrying a different
+// post is rescanned.
+const QUOTE_ROOTS = 'article, [data-testid="embeddedTweet"], [data-testid="testCondensedMedia"], div[role="link"]';
+/** @type {WeakMap<Element, {ownId: string, quotedId: string | null}>} */
+const quoteCache = new WeakMap();
+
+/** @param {Element} post @param {string} ownId @param {(el: Element) => string | null} [permalink] */
+export function quotedStatusId(post, ownId, permalink) {
+  if (!post || typeof post.querySelectorAll !== 'function' || !ownId) return null;
+  const known = quoteCache.get(post);
+  if (known && known.ownId === ownId) return known.quotedId;
+  let quotedId = null;
+  for (const root of post.querySelectorAll(QUOTE_ROOTS)) {
+    if (root === post) continue;
+    // A bare role="link" div is a quote card only when it carries the quoted
+    // post's own author/text; media and external-link cards do not.
+    if (root.matches('div[role="link"]') &&
+        !root.querySelector('[data-testid="User-Name"], [data-testid="tweetText"]')) continue;
+    let id = null;
+    try {
+      const url = permalink?.(root);
+      id = url && /\/status\/(\d+)/.exec(url)?.[1];
+    } catch { id = null; }
+    if (!id || id === ownId) {
+      for (const link of root.querySelectorAll('a[href*="/status/"]')) {
+        const found = /\/status\/(\d+)/.exec(link.getAttribute('href') ?? '')?.[1];
+        if (found && found !== ownId) { id = found; break; }
+      }
+    }
+    if (id && id !== ownId) { quotedId = id; break; }
+  }
+  quoteCache.set(post, { ownId, quotedId });
+  return quotedId;
+}
+
 // X renders the inline "Who to follow" module as a run of timeline cells: a
 // labelled heading, the suggested-account rows, then a "Show more" footer. The
 // sidebar copy is already hidden with the sidebar column, so only the module
@@ -261,11 +303,26 @@ export function createCellIdentities() {
   };
 }
 
-export function masonryPositions(heights, columns, width, gap = 12, fullRows = new Set(), assigned = [], boundaries = new Set()) {
+export function masonryPositions(heights, columns, width, gap = 12, fullRows = new Set(), assigned = [], boundaries = new Set(), groups = []) {
   const bottoms = Array(columns).fill(0);
   const placed = [];
   const cardWidth = masonryCardWidth(width, columns, gap);
-  const positions = heights.map((height, index) => {
+  /** @type {any} */
+  const positions = new Array(heights.length);
+  // Linked items (a post and the post it quotes, when both are loaded) pack
+  // as one unit: same column, stacked in list order at the first member's
+  // slot, instead of being split across distant columns.
+  const groupOf = new Map(), grouped = new Set();
+  for (const group of groups) {
+    const members = (Array.isArray(group) ? group : []).filter((index) => !fullRows.has(index));
+    if (members.length < 2) continue;
+    members.forEach((index, order) => {
+      groupOf.set(index, members);
+      if (order > 0) grouped.add(index);
+    });
+  }
+  heights.forEach((height, index) => {
+    if (grouped.has(index)) return; // placed with the group's first member
     // A zero-height band levels nothing (see the fullRows branch below). A run
     // boundary that lands on such a band pushed the next post far down.
     if (boundaries.has(index) && height) bottoms.fill(Math.max(...bottoms));
@@ -278,14 +335,25 @@ export function masonryPositions(heights, columns, width, gap = 12, fullRows = n
       // shorter column. Rows after it pack at their own column bottoms;
       // the band paints nothing, so nothing can overlap it.
       if (height) bottoms.fill(top + height + gap);
-      return { top, left: 0, width };
+      positions[index] = { top, left: 0, width };
+      return;
     }
-    const column = Number.isInteger(assigned[index]) && assigned[index] >= 0 && assigned[index] < columns
-      ? assigned[index] : bottoms.indexOf(Math.min(...bottoms));
+    const group = groupOf.get(index);
+    const groupColumn = group?.map((member) => assigned[member])
+      .find((column) => Number.isInteger(column) && column >= 0 && column < columns);
+    const column = groupColumn ?? (Number.isInteger(assigned[index]) && assigned[index] >= 0 && assigned[index] < columns
+      ? assigned[index] : bottoms.indexOf(Math.min(...bottoms)));
     placed[index] = column;
-    const top = bottoms[column];
+    positions[index] = { top: bottoms[column], left: column * (cardWidth + gap), width: cardWidth };
     if (height) bottoms[column] += height + gap;
-    return { top, left: column * (cardWidth + gap), width: cardWidth };
+    if (group) {
+      for (const member of group) {
+        if (member === index) continue;
+        placed[member] = column;
+        positions[member] = { top: bottoms[column], left: column * (cardWidth + gap), width: cardWidth };
+        if (heights[member]) bottoms[column] += heights[member] + gap;
+      }
+    }
   });
   return { positions, height: Math.max(0, ...bottoms), columns: placed };
 }
@@ -326,8 +394,44 @@ export function createMasonryLayout() {
         // packed run, so it must not be a boundary either.
         if (placements.get(item.key)?.boundary && heights[i]) boundaries.add(i);
       });
+      // Link a post to the post it quotes when both are loaded, and pack
+      // each linked component as one unit in a single column (see
+      // masonryPositions). Rebuilt per update from item metadata, so the
+      // grouping always follows the currently loaded list.
+      const indexByPostId = new Map();
+      items.forEach((item, i) => {
+        const postId = typeof item.key === 'string' && item.key.startsWith('post:')
+          ? item.key.slice(5) : null;
+        if (postId && !indexByPostId.has(postId)) indexByPostId.set(postId, i);
+      });
+      /** @type {Map<number, Set<number>>} */
+      const linked = new Map();
+      const link = (a, b) => {
+        if (!linked.has(a)) linked.set(a, new Set());
+        if (!linked.has(b)) linked.set(b, new Set());
+        linked.get(a)?.add(b); linked.get(b)?.add(a);
+      };
+      items.forEach((item, i) => {
+        if (fullRows.has(i) || !item.quotes) return;
+        const j = indexByPostId.get(String(item.quotes));
+        if (j !== undefined && j !== i && !fullRows.has(j)) link(i, j);
+      });
+      /** @type {number[][]} */
+      const groups = [], groupedSeen = new Set();
+      for (const start of linked.keys()) {
+        if (groupedSeen.has(start)) continue;
+        const component = [], stack = [start];
+        while (stack.length) {
+          const at = stack.pop();
+          if (at === undefined || groupedSeen.has(at)) continue;
+          groupedSeen.add(at); component.push(at);
+          for (const next of linked.get(at) ?? []) stack.push(next);
+        }
+        component.sort((a, b) => a - b);
+        if (component.length > 1) groups.push(component);
+      }
       const layout = masonryPositions(heights, columns, width, 12, fullRows,
-        items.map((item) => placements.get(item.key)?.column), boundaries);
+        items.map((item) => placements.get(item.key)?.column), boundaries, groups);
       items.forEach((item, i) => {
         const measuredWidth = measurements.get(item.key)?.width ?? placements.get(item.key)?.measuredWidth;
         const committed = measuredWidth !== undefined;
@@ -844,8 +948,9 @@ export function initMasonry({ read, write, permalink }) {
       const knownKey = cellIds.peek(/** @type {Element} */ (child));
       const key = id ? `post:${id}` : url || cellIds.keyFor(/** @type {Element} */ (child), '');
       if (knownKey && knownKey !== key && knownKey.startsWith('cell:')) keyAliases.push([knownKey, key]);
-      const item = { key, fullRow, promoted, skip:skipped };
-      return { child, item, id, post:!!post, postCount:posts.length, fullRow, promoted, skip:skipped };
+      const quotes = post && id ? quotedStatusId(post, id, permalink) : null;
+      const item = { key, fullRow, promoted, skip:skipped, ...(quotes ? { quotes } : {}) };
+      return { child, item, id, post:!!post, postCount:posts.length, fullRow, promoted, skip:skipped, quotes };
     });
     let rendered = bridge?.rendered;
     const committedOffsets = new Map();
@@ -910,8 +1015,15 @@ export function initMasonry({ read, write, permalink }) {
       });
     }
     const nativeKeys = new Set(bridge?.items.map((item) => item.key));
-    const items = bridge ? [...bridge.items, ...cells.filter((cell) => !nativeKeys.has(cell.item?.key)).map((cell) => cell.item)] :
+    let items = bridge ? [...bridge.items, ...cells.filter((cell) => !nativeKeys.has(cell.item?.key)).map((cell) => cell.item)] :
       cells.map((cell) => cell.item);
+    // Native bridge items carry no quote metadata: borrow it from the
+    // matched DOM cells so loaded-but-unmounted partners still group.
+    const quotesByKey = new Map();
+    for (const cell of cells) if (cell.quotes && cell.item?.key) quotesByKey.set(cell.item.key, cell.quotes);
+    if (quotesByKey.size) {
+      items = items.map((item) => item && quotesByKey.has(item.key) ? { ...item, quotes:quotesByKey.get(item.key) } : item);
+    }
     const renderer = placement;
     window.clearTimeout(retryTimer); retryTimer = 0;
     retryContainer = null; retryCount = 0;
