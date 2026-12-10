@@ -1559,6 +1559,41 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     return false;
   }
   __name(isPromotedCell, "isPromotedCell");
+  var QUOTE_ROOTS = 'article, [data-testid="embeddedTweet"], [data-testid="testCondensedMedia"], div[role="link"]';
+  var quoteCache = /* @__PURE__ */ new WeakMap();
+  function quotedStatusId(post, ownId, permalink) {
+    if (!post || typeof post.querySelectorAll !== "function" || !ownId) return null;
+    const known = quoteCache.get(post);
+    if (known && known.ownId === ownId) return known.quotedId;
+    let quotedId = null;
+    for (const root of post.querySelectorAll(QUOTE_ROOTS)) {
+      if (root === post) continue;
+      if (root.matches('div[role="link"]') && !root.querySelector('[data-testid="User-Name"], [data-testid="tweetText"]')) continue;
+      let id = null;
+      try {
+        const url = permalink?.(root);
+        id = url && /\/status\/(\d+)/.exec(url)?.[1];
+      } catch {
+        id = null;
+      }
+      if (!id || id === ownId) {
+        for (const link of root.querySelectorAll('a[href*="/status/"]')) {
+          const found = /\/status\/(\d+)/.exec(link.getAttribute("href") ?? "")?.[1];
+          if (found && found !== ownId) {
+            id = found;
+            break;
+          }
+        }
+      }
+      if (id && id !== ownId) {
+        quotedId = id;
+        break;
+      }
+    }
+    quoteCache.set(post, { ownId, quotedId });
+    return quotedId;
+  }
+  __name(quotedStatusId, "quotedStatusId");
   var SUGGEST_MARKER = '[data-testid="whoToFollow"], [data-testid="suggestedUsers"]';
   var SUGGEST_HEADING = '[role="heading"], h1, h2, h3, h4, h5, h6';
   var SUGGEST_LABEL = /^(?:who to follow|people to follow|suggested (?:accounts|for you)|推荐关注|关注推荐|你可能认识的人|a qui[eé]n seguir|personas a seguir|cuentas sugeridas|sugerencias para ti|quem seguir|pessoas para seguir|contas sugeridas|qui suivre|suggestions pour vous|wem folgen|vorgeschlagene konten)$/i;
@@ -1695,22 +1730,43 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     };
   }
   __name(createCellIdentities, "createCellIdentities");
-  function masonryPositions(heights, columns, width, gap = 12, fullRows = /* @__PURE__ */ new Set(), assigned = [], boundaries = /* @__PURE__ */ new Set()) {
+  function masonryPositions(heights, columns, width, gap = 12, fullRows = /* @__PURE__ */ new Set(), assigned = [], boundaries = /* @__PURE__ */ new Set(), groups = []) {
     const bottoms = Array(columns).fill(0);
     const placed = [];
     const cardWidth = masonryCardWidth(width, columns, gap);
-    const positions = heights.map((height, index) => {
+    const positions = new Array(heights.length);
+    const groupOf = /* @__PURE__ */ new Map(), grouped = /* @__PURE__ */ new Set();
+    for (const group of groups) {
+      const members = (Array.isArray(group) ? group : []).filter((index) => !fullRows.has(index));
+      if (members.length < 2) continue;
+      members.forEach((index, order) => {
+        groupOf.set(index, members);
+        if (order > 0) grouped.add(index);
+      });
+    }
+    heights.forEach((height, index) => {
+      if (grouped.has(index)) return;
       if (boundaries.has(index) && height) bottoms.fill(Math.max(...bottoms));
       if (fullRows.has(index)) {
-        const top2 = Math.max(...bottoms);
-        if (height) bottoms.fill(top2 + height + gap);
-        return { top: top2, left: 0, width };
+        const top = Math.max(...bottoms);
+        if (height) bottoms.fill(top + height + gap);
+        positions[index] = { top, left: 0, width };
+        return;
       }
-      const column = Number.isInteger(assigned[index]) && assigned[index] >= 0 && assigned[index] < columns ? assigned[index] : bottoms.indexOf(Math.min(...bottoms));
+      const group = groupOf.get(index);
+      const groupColumn = group?.map((member) => assigned[member]).find((column2) => Number.isInteger(column2) && column2 >= 0 && column2 < columns);
+      const column = groupColumn ?? (Number.isInteger(assigned[index]) && assigned[index] >= 0 && assigned[index] < columns ? assigned[index] : bottoms.indexOf(Math.min(...bottoms)));
       placed[index] = column;
-      const top = bottoms[column];
+      positions[index] = { top: bottoms[column], left: column * (cardWidth + gap), width: cardWidth };
       if (height) bottoms[column] += height + gap;
-      return { top, left: column * (cardWidth + gap), width: cardWidth };
+      if (group) {
+        for (const member of group) {
+          if (member === index) continue;
+          placed[member] = column;
+          positions[member] = { top: bottoms[column], left: column * (cardWidth + gap), width: cardWidth };
+          if (heights[member]) bottoms[column] += heights[member] + gap;
+        }
+      }
     });
     return { positions, height: Math.max(0, ...bottoms), columns: placed };
   }
@@ -1745,6 +1801,37 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         items.forEach((item, i) => {
           if (placements.get(item.key)?.boundary && heights[i]) boundaries.add(i);
         });
+        const indexByPostId = /* @__PURE__ */ new Map();
+        items.forEach((item, i) => {
+          const postId = typeof item.key === "string" && item.key.startsWith("post:") ? item.key.slice(5) : null;
+          if (postId && !indexByPostId.has(postId)) indexByPostId.set(postId, i);
+        });
+        const linked = /* @__PURE__ */ new Map();
+        const link = /* @__PURE__ */ __name((a, b) => {
+          if (!linked.has(a)) linked.set(a, /* @__PURE__ */ new Set());
+          if (!linked.has(b)) linked.set(b, /* @__PURE__ */ new Set());
+          linked.get(a)?.add(b);
+          linked.get(b)?.add(a);
+        }, "link");
+        items.forEach((item, i) => {
+          if (fullRows.has(i) || !item.quotes) return;
+          const j = indexByPostId.get(String(item.quotes));
+          if (j !== void 0 && j !== i && !fullRows.has(j)) link(i, j);
+        });
+        const groups = [], groupedSeen = /* @__PURE__ */ new Set();
+        for (const start of linked.keys()) {
+          if (groupedSeen.has(start)) continue;
+          const component = [], stack = [start];
+          while (stack.length) {
+            const at = stack.pop();
+            if (at === void 0 || groupedSeen.has(at)) continue;
+            groupedSeen.add(at);
+            component.push(at);
+            for (const next of linked.get(at) ?? []) stack.push(next);
+          }
+          component.sort((a, b) => a - b);
+          if (component.length > 1) groups.push(component);
+        }
         const layout = masonryPositions(
           heights,
           columns,
@@ -1752,7 +1839,8 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
           12,
           fullRows,
           items.map((item) => placements.get(item.key)?.column),
-          boundaries
+          boundaries,
+          groups
         );
         items.forEach((item, i) => {
           const measuredWidth = measurements.get(item.key)?.width ?? placements.get(item.key)?.measuredWidth;
@@ -2304,8 +2392,9 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
           ""
         );
         if (knownKey && knownKey !== key && knownKey.startsWith("cell:")) keyAliases.push([knownKey, key]);
-        const item = { key, fullRow, promoted, skip: skipped };
-        return { child, item, id, post: !!post, postCount: posts.length, fullRow, promoted, skip: skipped };
+        const quotes = post && id ? quotedStatusId(post, id, permalink) : null;
+        const item = { key, fullRow, promoted, skip: skipped, ...quotes ? { quotes } : {} };
+        return { child, item, id, post: !!post, postCount: posts.length, fullRow, promoted, skip: skipped, quotes };
       });
       let rendered = bridge?.rendered;
       const committedOffsets = /* @__PURE__ */ new Map();
@@ -2357,7 +2446,12 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         });
       }
       const nativeKeys = new Set(bridge?.items.map((item) => item.key));
-      const items = bridge ? [...bridge.items, ...cells.filter((cell) => !nativeKeys.has(cell.item?.key)).map((cell) => cell.item)] : cells.map((cell) => cell.item);
+      let items = bridge ? [...bridge.items, ...cells.filter((cell) => !nativeKeys.has(cell.item?.key)).map((cell) => cell.item)] : cells.map((cell) => cell.item);
+      const quotesByKey = /* @__PURE__ */ new Map();
+      for (const cell of cells) if (cell.quotes && cell.item?.key) quotesByKey.set(cell.item.key, cell.quotes);
+      if (quotesByKey.size) {
+        items = items.map((item) => item && quotesByKey.has(item.key) ? { ...item, quotes: quotesByKey.get(item.key) } : item);
+      }
       const renderer = placement;
       window.clearTimeout(retryTimer);
       retryTimer = 0;
