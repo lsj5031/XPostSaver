@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.15
+
+- Pack a quoting post and the post it quotes as one unit in a single
+  masonry column when both are loaded, instead of splitting them across
+  distant columns.
+
 ## 0.6.14
 
 - Fix the last composer remnant in masonry view: X renders every media
