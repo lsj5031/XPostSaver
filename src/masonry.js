@@ -6,6 +6,7 @@ import { createMasonryDebug } from './masonry-debug.js';
 
 const POST = 'article[role="article"], [data-testid="tweet"]';
 const LIMIT = 120;
+const REJECT_COOLDOWN_MS = 3000;
 const MAX_COLUMNS_KEY = 'xpsMasonryMaxColumns';
 export const MASONRY_COLUMN_LIMITS = [1, 2, 3, 4, 5, 6];
 
@@ -794,7 +795,7 @@ export function initMasonry({ read, write, permalink }) {
   let cachedBox = null;
   let rejected = new WeakMap();
   let status = 'waiting for feed';
-  let retryContainer = null, retryCount = 0, retryTimer = 0;
+  let retryContainer = null, retryCount = 0, retryTimer = 0, rejectRetryTimer = 0;
   let bridgeReason = 'waiting for React bridge';
   const warnings = new Set();
   // Observation only: the probe reads finished passes and writes nothing back.
@@ -810,15 +811,28 @@ export function initMasonry({ read, write, permalink }) {
     if (value.startsWith('unsupported:') || (value.startsWith('waiting for ') && value !== 'waiting for feed')) warn(value);
     document.dispatchEvent(new Event('xps-masonry-status'));
   }
+  // A bridge failure is usually a transient X teardown, not a verdict on
+  // this container forever: latch it only for a short cooldown, then retry.
+  // Without expiry one bad frame pinned the feed to native until the user
+  // happened to navigate or toggle masonry.
   function reject(container, reason) {
-    rejected.set(container, reason);
+    rejected.set(container, { reason, until: Date.now() + REJECT_COOLDOWN_MS });
     schedule();
+    if (!rejectRetryTimer) {
+      rejectRetryTimer = window.setTimeout(() => { rejectRetryTimer = 0; wake(); }, REJECT_COOLDOWN_MS + 50);
+    }
+  }
+  function rejectedEntry(container) {
+    const entry = container ? rejected.get(container) : undefined;
+    if (!entry) return null;
+    if (Date.now() >= entry.until) { rejected.delete(container); return null; }
+    return entry;
   }
   function waitForBridge(container) {
     setStatus(bridgeReason);
     if (retryContainer !== container) { retryContainer = container; retryCount = 0; }
     if (retryTimer) return;
-    const delay = [150, 350, 750, 1500, 3000][retryCount++];
+    const delay = [150, 350, 750, 1500, 3000][Math.min(retryCount++, 4)];
     if (!retryTimer && delay) retryTimer = window.setTimeout(() => { retryTimer = 0; schedule(); }, delay);
   }
   function wake() {
@@ -1032,6 +1046,7 @@ export function initMasonry({ read, write, permalink }) {
       const windowChanged = slice.start !== state.start || slice.end - slice.start !== state.rendered.length;
       state.rendered = items.slice(slice.start, slice.end);
       state.start = slice.start;
+      rejected.delete(container);
       if (dirty || windowChanged) wake();
       const demand = pageValue(/** @type {any[]} */ ([]));
       for (let i = slice.start; i < slice.end; i++) {
@@ -1095,12 +1110,13 @@ export function initMasonry({ read, write, permalink }) {
     }
     if (active && activeRoute !== lastRoute) release();
     // A separately installed external engine owns its layout, never patch it twice.
-    if (document.querySelector('.xopt-masonry-container')) { if (active) release(); setStatus('active: external engine'); return; }
+    if (document.querySelector('[data-testid="primaryColumn"] .xopt-masonry-container')) { if (active) release(); setStatus('active: external engine'); return; }
     const container = !layoutDirty && active?.isConnected ? active : discover();
     if (active && active !== container) release();
-    if (!container || rejected.has(container)) {
+    const rejection = container ? rejectedEntry(container) : null;
+    if (!container || rejection) {
       if (active) release();
-      setStatus(container ? rejected.get(container) : 'waiting for feed');
+      setStatus(container ? rejection.reason : 'waiting for feed');
       return;
     }
     if (!active) {
@@ -1129,18 +1145,19 @@ export function initMasonry({ read, write, permalink }) {
       const wanted = slice && bridge.items.slice(slice.start, slice.end);
       if (!bridge.items.length || !wanted || wanted.length !== bridge.rendered.length ||
           wanted.some((item, i) => item.key !== bridge.rendered[i].key)) refresh(bridge.scroller);
-      if (rejected.has(container)) { release(); setStatus(rejected.get(container)); return; }
+      const lateRejection = rejectedEntry(container);
+      if (lateRejection) { release(); setStatus(lateRejection.reason); return; }
     }
     viewportDirty = false;
     if (!layoutDirty) {
       checkNearEnd(container);
       return;
     }
-    layoutDirty = false;
     const children = [...container.children];
     const width = container.clientWidth;
-    containerWidth = width;
     if (!Number.isFinite(width) || width <= 0) return;
+    layoutDirty = false;
+    containerWidth = width;
     const columns = masonryColumnCount(width, maximumColumns);
     const cardWidth = masonryCardWidth(width, columns);
     /** @type {Array<[string, string]>} */
@@ -1412,7 +1429,7 @@ export function initMasonry({ read, write, permalink }) {
   // zero-height band left as is can stay stale.
   document.addEventListener('focusout', wake);
   // No history/global monkey patch. Also catches pushState and delayed mounts.
-  window.setInterval(() => { if (lastRoute !== location.pathname + location.search || (active && !active.isConnected)) wake(); }, 350);
+  window.setInterval(() => { if (lastRoute !== location.pathname + location.search || (active && !active.isConnected) || (enabled && !active && !retryTimer)) wake(); }, 350);
   schedule();
   return {
     enabled: () => enabled,

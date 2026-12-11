@@ -1515,6 +1515,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
   // src/masonry.js
   var POST = 'article[role="article"], [data-testid="tweet"]';
   var LIMIT = 120;
+  var REJECT_COOLDOWN_MS = 3e3;
   var MAX_COLUMNS_KEY = "xpsMasonryMaxColumns";
   var MASONRY_COLUMN_LIMITS = [1, 2, 3, 4, 5, 6];
   function parseColumnLimit(value) {
@@ -2206,7 +2207,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     let cachedBox = null;
     let rejected = /* @__PURE__ */ new WeakMap();
     let status = "waiting for feed";
-    let retryContainer = null, retryCount = 0, retryTimer = 0;
+    let retryContainer = null, retryCount = 0, retryTimer = 0, rejectRetryTimer = 0;
     let bridgeReason = "waiting for React bridge";
     const warnings = /* @__PURE__ */ new Set();
     const probe = createMasonryDebug();
@@ -2224,10 +2225,26 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     }
     __name(setStatus, "setStatus");
     function reject(container, reason) {
-      rejected.set(container, reason);
+      rejected.set(container, { reason, until: Date.now() + REJECT_COOLDOWN_MS });
       schedule();
+      if (!rejectRetryTimer) {
+        rejectRetryTimer = window.setTimeout(() => {
+          rejectRetryTimer = 0;
+          wake();
+        }, REJECT_COOLDOWN_MS + 50);
+      }
     }
     __name(reject, "reject");
+    function rejectedEntry(container) {
+      const entry = container ? rejected.get(container) : void 0;
+      if (!entry) return null;
+      if (Date.now() >= entry.until) {
+        rejected.delete(container);
+        return null;
+      }
+      return entry;
+    }
+    __name(rejectedEntry, "rejectedEntry");
     function waitForBridge(container) {
       setStatus(bridgeReason);
       if (retryContainer !== container) {
@@ -2235,7 +2252,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         retryCount = 0;
       }
       if (retryTimer) return;
-      const delay = [150, 350, 750, 1500, 3e3][retryCount++];
+      const delay = [150, 350, 750, 1500, 3e3][Math.min(retryCount++, 4)];
       if (!retryTimer && delay) retryTimer = window.setTimeout(() => {
         retryTimer = 0;
         schedule();
@@ -2453,6 +2470,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         const windowChanged = slice.start !== state.start || slice.end - slice.start !== state.rendered.length;
         state.rendered = items.slice(slice.start, slice.end);
         state.start = slice.start;
+        rejected.delete(container);
         if (dirty || windowChanged) wake();
         const demand = pageValue(
           /** @type {any[]} */
@@ -2519,16 +2537,17 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         return;
       }
       if (active && activeRoute !== lastRoute) release();
-      if (document.querySelector(".xopt-masonry-container")) {
+      if (document.querySelector('[data-testid="primaryColumn"] .xopt-masonry-container')) {
         if (active) release();
         setStatus("active: external engine");
         return;
       }
       const container = !layoutDirty && active?.isConnected ? active : discover();
       if (active && active !== container) release();
-      if (!container || rejected.has(container)) {
+      const rejection = container ? rejectedEntry(container) : null;
+      if (!container || rejection) {
         if (active) release();
-        setStatus(container ? rejected.get(container) : "waiting for feed");
+        setStatus(container ? rejection.reason : "waiting for feed");
         return;
       }
       if (!active) {
@@ -2565,9 +2584,10 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         const slice = masonryWindow(layout2, Math.max(0, -container.getBoundingClientRect().top), innerHeight);
         const wanted2 = slice && bridge.items.slice(slice.start, slice.end);
         if (!bridge.items.length || !wanted2 || wanted2.length !== bridge.rendered.length || wanted2.some((item, i) => item.key !== bridge.rendered[i].key)) refresh(bridge.scroller);
-        if (rejected.has(container)) {
+        const lateRejection = rejectedEntry(container);
+        if (lateRejection) {
           release();
-          setStatus(rejected.get(container));
+          setStatus(lateRejection.reason);
           return;
         }
       }
@@ -2576,11 +2596,11 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         checkNearEnd(container);
         return;
       }
-      layoutDirty = false;
       const children = [...container.children];
       const width = container.clientWidth;
-      containerWidth = width;
       if (!Number.isFinite(width) || width <= 0) return;
+      layoutDirty = false;
+      containerWidth = width;
       const columns = masonryColumnCount(width, maximumColumns);
       const cardWidth = masonryCardWidth(width, columns);
       const keyAliases = [];
@@ -2861,7 +2881,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     window.addEventListener("popstate", wake);
     document.addEventListener("focusout", wake);
     window.setInterval(() => {
-      if (lastRoute !== location.pathname + location.search || active && !active.isConnected) wake();
+      if (lastRoute !== location.pathname + location.search || active && !active.isConnected || enabled2 && !active && !retryTimer) wake();
     }, 350);
     schedule();
     return {
