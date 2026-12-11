@@ -1655,6 +1655,60 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     return handle;
   }
   __name(replyParentHandle, "replyParentHandle");
+  var threadCache = /* @__PURE__ */ new WeakMap();
+  function conversationThread(post, ownId) {
+    if (!post || typeof post.querySelectorAll !== "function" || !ownId) return null;
+    const known = threadCache.get(post);
+    if (known && known.ownId === ownId) return known.thread;
+    const findThread = /* @__PURE__ */ __name((value, depth, seen) => {
+      if (!value || typeof value !== "object" || depth > 7 || seen.has(value)) return null;
+      seen.add(value);
+      const candidate = (
+        /** @type {{conversationPosition?: unknown}} */
+        value.conversationPosition
+      );
+      if (candidate && typeof candidate === "object" && ("isStart" in candidate || "isEnd" in candidate || "position" in candidate)) {
+        return (
+          /** @type {{isStart?: unknown, isEnd?: unknown}} */
+          candidate
+        );
+      }
+      if (Array.isArray(value)) {
+        for (const child of value) {
+          const hit = findThread(child, depth + 1, seen);
+          if (hit) return hit;
+        }
+        return null;
+      }
+      for (const key of ["children", "props", "entry", "content"]) {
+        const hit = findThread(
+          /** @type {Record<string, unknown>} */
+          value[key],
+          depth + 1,
+          seen
+        );
+        if (hit) return hit;
+      }
+      return null;
+    }, "findThread");
+    let thread = null;
+    let node = post;
+    for (let depth = 0; node && depth < 4 && !thread; node = node.parentElement, depth++) {
+      let keys = [];
+      try {
+        keys = Object.keys(node);
+      } catch {
+        keys = [];
+      }
+      const propKey = keys.find((key) => key.startsWith("__reactProps"));
+      if (!propKey) continue;
+      const found = findThread(node[propKey], 0, /* @__PURE__ */ new Set());
+      if (found) thread = { start: found.isStart === true, end: found.isEnd === true };
+    }
+    threadCache.set(post, { ownId, thread });
+    return thread;
+  }
+  __name(conversationThread, "conversationThread");
   var SUGGEST_MARKER = '[data-testid="whoToFollow"], [data-testid="suggestedUsers"]';
   var SUGGEST_HEADING = '[role="heading"], h1, h2, h3, h4, h5, h6';
   var SUGGEST_LABEL = /^(?:who to follow|people to follow|suggested (?:accounts|for you)|推荐关注|关注推荐|你可能认识的人|a qui[eé]n seguir|personas a seguir|cuentas sugeridas|sugerencias para ti|quem seguir|pessoas para seguir|contas sugeridas|qui suivre|suggestions pour vous|wem folgen|vorgeschlagene konten)$/i;
@@ -1909,6 +1963,23 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         for (const members of byConversation.values()) {
           for (let k = 1; k < members.length; k++) link(members[0], members[k]);
         }
+        let threadSegment = [];
+        const flushThread = /* @__PURE__ */ __name(() => {
+          for (let k = 1; k < threadSegment.length; k++) link(threadSegment[k - 1], threadSegment[k]);
+          threadSegment = [];
+        }, "flushThread");
+        items.forEach((item, i) => {
+          if (fullRows.has(i) || !item.thread) {
+            flushThread();
+            return;
+          }
+          if (item.threadStart || !threadSegment.length) {
+            flushThread();
+            threadSegment = [i];
+          } else threadSegment.push(i);
+          if (item.threadEnd) flushThread();
+        });
+        flushThread();
         const groups = [], groupedSeen = /* @__PURE__ */ new Set();
         for (const start of linked.keys()) {
           if (groupedSeen.has(start)) continue;
@@ -2015,13 +2086,19 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     const digits = /* @__PURE__ */ __name((value) => (typeof value === "string" || typeof value === "number") && /^\d+$/.test(String(value)) ? String(value) : null, "digits");
     const repliesTo = digits(entry?.inReplyToStatusId) ?? digits(entry?.in_reply_to_status_id_str) ?? digits(entry?.inReplyTo) ?? digits(item?.inReplyToStatusId) ?? digits(item?.in_reply_to_status_id_str) ?? digits(item?.legacy?.in_reply_to_status_id_str) ?? digits(entry?.legacy?.in_reply_to_status_id_str) ?? digits(entry?.tweet?.in_reply_to_status_id_str);
     const conversation = digits(entry?.conversationId) ?? digits(entry?.conversation_id_str) ?? digits(entry?.conversationIdStr) ?? digits(item?.conversation_id_str) ?? digits(item?.legacy?.conversation_id_str) ?? digits(entry?.legacy?.conversation_id_str) ?? digits(entry?.tweet?.conversation_id_str);
+    const thread = entry?.conversationPosition ?? item?.conversationPosition;
+    const threadStart = thread && typeof thread === "object" && thread.isStart === true;
+    const threadEnd = thread && typeof thread === "object" && thread.isEnd === true;
     return {
       key: post ? `post:${post}` : `entry:${id}`,
       post,
       entry,
       height: Number.isFinite(entry.height) && entry.height > 0 ? entry.height : 320,
       ...repliesTo && repliesTo !== post ? { repliesTo } : {},
-      ...conversation ? { conversation } : {}
+      ...conversation ? { conversation } : {},
+      ...thread && typeof thread === "object" ? { thread: true } : {},
+      ...threadStart ? { threadStart: true } : {},
+      ...threadEnd ? { threadEnd: true } : {}
     };
   }
   __name(masonryEntry, "masonryEntry");
@@ -2491,6 +2568,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         const quotes = post && id ? quotedStatusId(post, id, permalink) : null;
         const author = post && id ? postAuthorHandle(post, id) : null;
         const repliesToHandle = post && id ? replyParentHandle(post, id) : null;
+        const thread = post && id ? conversationThread(post, id) : null;
         const item = {
           key,
           fullRow,
@@ -2498,7 +2576,10 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
           skip: skipped,
           ...quotes ? { quotes } : {},
           ...author ? { author } : {},
-          ...repliesToHandle ? { repliesToHandle } : {}
+          ...repliesToHandle ? { repliesToHandle } : {},
+          ...thread ? { thread: true } : {},
+          ...thread?.start ? { threadStart: true } : {},
+          ...thread?.end ? { threadEnd: true } : {}
         };
         return {
           child,
@@ -2511,7 +2592,9 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
           skip: skipped,
           quotes,
           author,
-          repliesToHandle
+          repliesToHandle,
+          threadStart: !!thread?.start,
+          threadEnd: !!thread?.end
         };
       });
       let rendered = bridge?.rendered;
@@ -2572,6 +2655,8 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         if (cell.quotes) link.quotes = cell.quotes;
         if (cell.author) link.author = cell.author;
         if (cell.repliesToHandle) link.repliesToHandle = cell.repliesToHandle;
+        if (cell.threadStart) link.threadStart = true;
+        if (cell.threadEnd) link.threadEnd = true;
         if (Object.keys(link).length) linkByKey.set(cell.item.key, link);
       }
       if (linkByKey.size) {
