@@ -124,9 +124,13 @@ export function postAuthorHandle(post, ownId) {
   const known = authorCache.get(post);
   if (known && known.ownId === ownId) return known.handle;
   let handle = null;
-  for (const link of post.querySelectorAll('[data-testid="User-Name"] a[href^="/"]')) {
-    handle = handleOf(link.getAttribute('href'));
-    if (handle) break;
+  const first = post.querySelector('[data-testid="User-Name"] a[href^="/"]');
+  if (first) handle = handleOf(first.getAttribute('href'));
+  if (!handle) {
+    for (const link of post.querySelectorAll('[data-testid="User-Name"] a[href^="/"]')) {
+      handle = handleOf(link.getAttribute('href'));
+      if (handle) break;
+    }
   }
   authorCache.set(post, { ownId, handle });
   return handle;
@@ -142,11 +146,17 @@ export function replyParentHandle(post, ownId) {
   const known = replyCache.get(post);
   if (known && known.ownId === ownId) return known.handle;
   let handle = null;
+  /** @type {Map<Element | null, string>} */
+  const contextByParent = new Map();
   for (const link of post.querySelectorAll('a[href^="/"]')) {
     if (link.closest?.('[data-testid="User-Name"]')) continue;
     const candidate = handleOf(link.getAttribute('href'));
     if (!candidate) continue;
-    const context = (link.parentElement?.textContent ?? '').toLowerCase();
+    const parent = link.parentElement;
+    if (!contextByParent.has(parent)) {
+      contextByParent.set(parent, (parent?.textContent ?? '').toLowerCase());
+    }
+    const context = contextByParent.get(parent) ?? '';
     if (context.includes('@' + candidate) && REPLY_CONTEXT.test(context)) { handle = candidate; break; }
   }
   replyCache.set(post, { ownId, handle });
@@ -280,13 +290,28 @@ export function isSuggestionRow(node) {
 /** @returns {Set<Element>} */
 export function suggestionRun(cells) {
   const hidden = new Set();
-  const row = (cell) => !cell.post && isSuggestionRow(cell.node);
-  const inert = (cell) => !cell.post && !isSuggestionRow(cell.node) && isSuggestionInert(cell.node);
+  // Classify each node once per scan: both phases (and flush) previously
+  // re-ran the selector walks for the same non-post cells.
+  /** @type {Map<Element, {suggestion?: boolean, row?: boolean, inert?: boolean}>} */
+  const classified = new Map();
+  const classify = (/** @type {Element} */ node) => {
+    let entry = classified.get(node);
+    if (!entry) { entry = {}; classified.set(node, entry); }
+    return entry;
+  };
+  const suggestionOf = (/** @type {Element} */ node) => classify(node).suggestion ??= isSuggestionCell(node);
+  const rowOf = (/** @type {Element} */ node) => classify(node).row ??= isSuggestionRow(node);
+  const inertOf = (/** @type {Element} */ node) => {
+    const entry = classify(node);
+    return entry.inert ??= (!rowOf(node) && isSuggestionInert(node));
+  };
+  const row = (cell) => !cell.post && rowOf(cell.node);
+  const inert = (cell) => !cell.post && inertOf(cell.node);
   // 1. Heading-anchored module. An inert cell is stepped over, not treated as
   // the end: stopping there hid two cells of five and left the rest under a
   // hidden heading, which looks worse than hiding nothing.
   cells.forEach((cell, i) => {
-    if (cell.post || !isSuggestionCell(cell.node)) return;
+    if (cell.post || !suggestionOf(cell.node)) return;
     hidden.add(cell.node);
     for (let j = i + 1; j < cells.length; j++) {
       if (cells[j].post) break;
@@ -308,7 +333,7 @@ export function suggestionRun(cells) {
     group = [];
   };
   for (const cell of cells) {
-    if (cell.post || isSuggestionCell(cell.node)) flush();
+    if (cell.post || suggestionOf(cell.node)) flush();
     else if (row(cell) || inert(cell)) group.push(cell);
     else flush();
   }
@@ -761,6 +786,12 @@ export function initMasonry({ read, write, permalink }) {
   const cellIds = createCellIdentities();
   let activeRoute = '';
   let hiddenComposer = null;
+  /** @type {Element | null} */
+  let cachedPrimary = null;
+  /** @type {Element | null} */
+  let cachedSection = null;
+  /** @type {Element | null} */
+  let cachedBox = null;
   let rejected = new WeakMap();
   let status = 'waiting for feed';
   let retryContainer = null, retryCount = 0, retryTimer = 0;
@@ -816,8 +847,23 @@ export function initMasonry({ read, write, permalink }) {
   // Hide the inline composer section while masonry owns the feed and the
   // composer is empty; release it again when masonry lets go or a draft appears.
   function syncComposer(container) {
-    const primary = document.querySelector('[data-testid="primaryColumn"]');
-    const section = primary ? inlineComposerSection(primary, container) : null;
+    if (!cachedPrimary?.isConnected) {
+      cachedPrimary = document.querySelector('[data-testid="primaryColumn"]');
+    }
+    const primary = cachedPrimary;
+    // Reuse the found section while its composer box is still inside it and
+    // no post has appeared there; the hide decision itself (draft/focus) is
+    // still read live from the section on every pass below.
+    let section = null;
+    if (cachedSection && cachedBox?.isConnected && cachedSection.contains(cachedBox) &&
+        !cachedSection.querySelector('article') &&
+        !(container && cachedSection.contains(container))) {
+      section = cachedSection;
+    } else {
+      section = primary ? inlineComposerSection(primary, container) : null;
+      cachedSection = section;
+      cachedBox = section ? (section.matches?.(COMPOSE_BOX) ? section : section.querySelector(COMPOSE_BOX)) : null;
+    }
     if (hiddenComposer && hiddenComposer !== section) clearComposer();
     if (!section || section === primary) return;
     const hide = !isComposeWriting(section);
@@ -828,6 +874,8 @@ export function initMasonry({ read, write, permalink }) {
   function clearComposer() {
     hiddenComposer?.classList.remove('xps-masonry-composer-skip');
     hiddenComposer = null;
+    cachedSection = null;
+    cachedBox = null;
   }
 
   function release() {
@@ -1109,7 +1157,9 @@ export function initMasonry({ read, write, permalink }) {
     // The inline home composer is not a card either: it leaves the cell list the
     // same way and measures as a zero-height band, so the posts move up to the
     // container top with no gap.
-    for (const child of composeCells(children)) skip.add(child);
+    // A cell already known to hold a post can never be the composer
+    // (isComposeCell rejects post descendants), so do not rescan it.
+    for (const child of composeCells(children.filter((child) => !(postsOf.get(child) ?? []).length))) skip.add(child);
     syncComposer(container);
     const domCells = children.map((child) => {
       const posts = postsOf.get(child) ?? [];

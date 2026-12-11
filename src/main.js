@@ -875,9 +875,23 @@ function isInsideInlineQuote(element, root = null) {
   return false;
 }
 
+// Own-only permalink results are stable per article element: the timestamp
+// anchor that produced the URL cannot move to another post without the
+// anchor detaching, changing href, or leaving the article, all of which the
+// validation below catches. Nulls are never cached (a permalink can arrive
+// a round late).
+/** @type {WeakMap<Element, {anchor: Element, href: string | null, url: string}>} */
+const ownPermalinkCache = new WeakMap();
+
 function getTweetPermalink(tweetElement, { ownOnly = false } = {}) {
   const containerArticle =
     tweetElement instanceof Element && tweetElement.matches('article') ? tweetElement : null;
+
+  if (ownOnly && containerArticle) {
+    const hit = ownPermalinkCache.get(tweetElement);
+    if (hit && hit.anchor.isConnected && hit.anchor.getAttribute?.('href') === hit.href &&
+        hit.anchor.closest?.('article') === tweetElement) return hit.url;
+  }
 
   function isOwnPermalink(link) {
     if (!link || isInsideEmbeddedTweet(link) || isInsideInlineQuote(link, tweetElement) ||
@@ -905,7 +919,12 @@ function getTweetPermalink(tweetElement, { ownOnly = false } = {}) {
     try {
       const abs = new URL(href, 'https://x.com').toString();
       const canonical = canonicalizeStatusUrl(abs);
-      if (canonical) return canonical;
+      if (canonical) {
+        if (ownOnly && containerArticle && link) {
+          ownPermalinkCache.set(tweetElement, { anchor:link, href:link.getAttribute?.('href') ?? href, url:canonical });
+        }
+        return canonical;
+      }
     } catch {
       // ignore
     }
@@ -940,7 +959,12 @@ function getTweetPermalink(tweetElement, { ownOnly = false } = {}) {
   if (candidates.length === 0) return null;
   if (ownOnly) {
     const urls = new Set(candidates.map((candidate) => candidate.url));
-    return urls.size === 1 ? candidates[0].url : null;
+    if (urls.size !== 1) return null;
+    if (containerArticle) {
+      ownPermalinkCache.set(tweetElement,
+        { anchor:candidates[0].link, href:candidates[0].link.getAttribute?.('href') ?? null, url:candidates[0].url });
+    }
+    return candidates[0].url;
   }
 
   // When extracting the *main* tweet URL, avoid picking URLs from quoted tweet cards.
