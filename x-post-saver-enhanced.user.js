@@ -1594,6 +1594,67 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     return quotedId;
   }
   __name(quotedStatusId, "quotedStatusId");
+  var RESERVED_HANDLES = /* @__PURE__ */ new Set([
+    "i",
+    "home",
+    "explore",
+    "status",
+    "notifications",
+    "messages",
+    "settings",
+    "search",
+    "compose",
+    "bookmarks",
+    "premium",
+    "grok",
+    "intent",
+    "share",
+    "login",
+    "signup",
+    "about",
+    "help",
+    "tos",
+    "privacy"
+  ]);
+  var handleOf = /* @__PURE__ */ __name((href) => {
+    const match = /^\/([A-Za-z0-9_]+)\/?$/.exec(href ?? "");
+    return match && !RESERVED_HANDLES.has(match[1].toLowerCase()) ? match[1].toLowerCase() : null;
+  }, "handleOf");
+  var authorCache = /* @__PURE__ */ new WeakMap();
+  function postAuthorHandle(post, ownId) {
+    if (!post || typeof post.querySelectorAll !== "function" || !ownId) return null;
+    const known = authorCache.get(post);
+    if (known && known.ownId === ownId) return known.handle;
+    let handle = null;
+    for (const link of post.querySelectorAll('[data-testid="User-Name"] a[href^="/"]')) {
+      handle = handleOf(link.getAttribute("href"));
+      if (handle) break;
+    }
+    authorCache.set(post, { ownId, handle });
+    return handle;
+  }
+  __name(postAuthorHandle, "postAuthorHandle");
+  var REPLY_CONTEXT = /replying to|respondiendo a|em resposta a|en réponse à|antwort an|正在回复|回复给|回覆/i;
+  var replyCache = /* @__PURE__ */ new WeakMap();
+  function replyParentHandle(post, ownId) {
+    if (!post || typeof post.querySelectorAll !== "function" || !ownId) return null;
+    const known = replyCache.get(post);
+    if (known && known.ownId === ownId) return known.handle;
+    let handle = null;
+    for (const link of post.querySelectorAll('a[href^="/"]')) {
+      if (link.closest?.('[data-testid="User-Name"]')) continue;
+      const candidate = handleOf(link.getAttribute("href"));
+      if (!candidate) continue;
+      const context = (link.parentElement?.textContent ?? "").toLowerCase();
+      if (context.includes("@" + candidate) && REPLY_CONTEXT.test(context)) {
+        handle = candidate;
+        break;
+      }
+    }
+    replyCache.set(post, { ownId, handle });
+    return handle;
+  }
+  __name(replyParentHandle, "replyParentHandle");
   var SUGGEST_MARKER = '[data-testid="whoToFollow"], [data-testid="suggestedUsers"]';
   var SUGGEST_HEADING = '[role="heading"], h1, h2, h3, h4, h5, h6';
   var SUGGEST_LABEL = /^(?:who to follow|people to follow|suggested (?:accounts|for you)|推荐关注|关注推荐|你可能认识的人|a qui[eé]n seguir|personas a seguir|cuentas sugeridas|sugerencias para ti|quem seguir|pessoas para seguir|contas sugeridas|qui suivre|suggestions pour vous|wem folgen|vorgeschlagene konten)$/i;
@@ -1818,6 +1879,36 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
           const j = indexByPostId.get(String(item.quotes));
           if (j !== void 0 && j !== i && !fullRows.has(j)) link(i, j);
         });
+        const indexByAuthor = /* @__PURE__ */ new Map();
+        items.forEach((item, i) => {
+          if (fullRows.has(i) || !item.author) return;
+          const list = indexByAuthor.get(item.author) ?? [];
+          list.push(i);
+          indexByAuthor.set(item.author, list);
+        });
+        items.forEach((item, i) => {
+          if (fullRows.has(i)) return;
+          const parent = item.repliesTo ? indexByPostId.get(String(item.repliesTo)) : void 0;
+          if (parent !== void 0 && parent !== i && !fullRows.has(parent)) {
+            link(i, parent);
+            return;
+          }
+          if (!item.repliesToHandle) return;
+          const candidates = (indexByAuthor.get(item.repliesToHandle) ?? []).filter((j) => j !== i && !fullRows.has(j));
+          const before = candidates.filter((j) => j < i).at(-1);
+          const fallback = before ?? candidates[0];
+          if (fallback !== void 0) link(i, fallback);
+        });
+        const byConversation = /* @__PURE__ */ new Map();
+        items.forEach((item, i) => {
+          if (fullRows.has(i) || !item.conversation) return;
+          const list = byConversation.get(String(item.conversation)) ?? [];
+          list.push(i);
+          byConversation.set(String(item.conversation), list);
+        });
+        for (const members of byConversation.values()) {
+          for (let k = 1; k < members.length; k++) link(members[0], members[k]);
+        }
         const groups = [], groupedSeen = /* @__PURE__ */ new Set();
         for (const start of linked.keys()) {
           if (groupedSeen.has(start)) continue;
@@ -1921,11 +2012,16 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     const posts = new Set(ids.map((id2) => /^(?:tweet-|post-)?(\d+)$/.exec(String(id2))?.[1]).filter(Boolean));
     if (posts.size > 1) return null;
     const post = [...posts][0];
+    const digits = /* @__PURE__ */ __name((value) => (typeof value === "string" || typeof value === "number") && /^\d+$/.test(String(value)) ? String(value) : null, "digits");
+    const repliesTo = digits(entry?.inReplyToStatusId) ?? digits(entry?.in_reply_to_status_id_str) ?? digits(entry?.inReplyTo) ?? digits(item?.inReplyToStatusId) ?? digits(item?.in_reply_to_status_id_str) ?? digits(item?.legacy?.in_reply_to_status_id_str) ?? digits(entry?.legacy?.in_reply_to_status_id_str) ?? digits(entry?.tweet?.in_reply_to_status_id_str);
+    const conversation = digits(entry?.conversationId) ?? digits(entry?.conversation_id_str) ?? digits(entry?.conversationIdStr) ?? digits(item?.conversation_id_str) ?? digits(item?.legacy?.conversation_id_str) ?? digits(entry?.legacy?.conversation_id_str) ?? digits(entry?.tweet?.conversation_id_str);
     return {
       key: post ? `post:${post}` : `entry:${id}`,
       post,
       entry,
-      height: Number.isFinite(entry.height) && entry.height > 0 ? entry.height : 320
+      height: Number.isFinite(entry.height) && entry.height > 0 ? entry.height : 320,
+      ...repliesTo && repliesTo !== post ? { repliesTo } : {},
+      ...conversation ? { conversation } : {}
     };
   }
   __name(masonryEntry, "masonryEntry");
@@ -2393,8 +2489,30 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         );
         if (knownKey && knownKey !== key && knownKey.startsWith("cell:")) keyAliases.push([knownKey, key]);
         const quotes = post && id ? quotedStatusId(post, id, permalink) : null;
-        const item = { key, fullRow, promoted, skip: skipped, ...quotes ? { quotes } : {} };
-        return { child, item, id, post: !!post, postCount: posts.length, fullRow, promoted, skip: skipped, quotes };
+        const author = post && id ? postAuthorHandle(post, id) : null;
+        const repliesToHandle = post && id ? replyParentHandle(post, id) : null;
+        const item = {
+          key,
+          fullRow,
+          promoted,
+          skip: skipped,
+          ...quotes ? { quotes } : {},
+          ...author ? { author } : {},
+          ...repliesToHandle ? { repliesToHandle } : {}
+        };
+        return {
+          child,
+          item,
+          id,
+          post: !!post,
+          postCount: posts.length,
+          fullRow,
+          promoted,
+          skip: skipped,
+          quotes,
+          author,
+          repliesToHandle
+        };
       });
       let rendered = bridge?.rendered;
       const committedOffsets = /* @__PURE__ */ new Map();
@@ -2447,10 +2565,17 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       }
       const nativeKeys = new Set(bridge?.items.map((item) => item.key));
       let items = bridge ? [...bridge.items, ...cells.filter((cell) => !nativeKeys.has(cell.item?.key)).map((cell) => cell.item)] : cells.map((cell) => cell.item);
-      const quotesByKey = /* @__PURE__ */ new Map();
-      for (const cell of cells) if (cell.quotes && cell.item?.key) quotesByKey.set(cell.item.key, cell.quotes);
-      if (quotesByKey.size) {
-        items = items.map((item) => item && quotesByKey.has(item.key) ? { ...item, quotes: quotesByKey.get(item.key) } : item);
+      const linkByKey = /* @__PURE__ */ new Map();
+      for (const cell of cells) {
+        if (!cell.item?.key) continue;
+        const link = {};
+        if (cell.quotes) link.quotes = cell.quotes;
+        if (cell.author) link.author = cell.author;
+        if (cell.repliesToHandle) link.repliesToHandle = cell.repliesToHandle;
+        if (Object.keys(link).length) linkByKey.set(cell.item.key, link);
+      }
+      if (linkByKey.size) {
+        items = items.map((item) => item && linkByKey.has(item.key) ? { ...item, ...linkByKey.get(item.key) } : item);
       }
       const renderer = placement;
       window.clearTimeout(retryTimer);
