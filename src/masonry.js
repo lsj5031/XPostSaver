@@ -160,14 +160,23 @@ export function replyParentHandle(post, ownId) {
 // grouping as quotes, driven by segment adjacency instead of a parent id
 // (the props dump from a live timeline shows no parent id, only the
 // segment flags). Cached per post element, keyed by the post's own id.
-/** @type {WeakMap<Element, {ownId: string, thread: {start: boolean, end: boolean} | null}>} */
+/** @type {WeakMap<Element, {ownId: string, anchor: Element, props: unknown, thread: {start: boolean, end: boolean} | null}>} */
 const threadCache = new WeakMap();
+const reactPropsOf = (/** @type {Element} */ node) => {
+  try {
+    const key = Object.keys(node).find((name) => name.startsWith('__reactProps'));
+    return key ? node[key] : undefined;
+  } catch { return undefined; }
+};
 
 /** @param {Element} post @param {string} ownId */
 export function conversationThread(post, ownId) {
   if (!post || typeof post.querySelectorAll !== 'function' || !ownId) return null;
   const known = threadCache.get(post);
-  if (known && known.ownId === ownId) return known.thread;
+  // Segment flags change when a reply arrives (the parent stops being the
+  // end), and React replaces the props object on re-render, so a cached
+  // entry is only valid while the anchor's props object is unchanged.
+  if (known && known.ownId === ownId && reactPropsOf(known.anchor) === known.props) return known.thread;
   /** @param {unknown} value @param {number} depth @param {Set<object>} seen */
   const findThread = (value, depth, seen) => {
     if (!value || typeof value !== 'object' || depth > 7 || seen.has(value)) return null;
@@ -193,15 +202,20 @@ export function conversationThread(post, ownId) {
   let thread = null;
   /** @type {Element | null} */
   let node = post;
+  /** @type {Element} */
+  let anchor = post;
+  let anchorProps;
   for (let depth = 0; node && depth < 4 && !thread; node = node.parentElement, depth++) {
-    let keys = [];
-    try { keys = Object.keys(node); } catch { keys = []; }
-    const propKey = keys.find((key) => key.startsWith('__reactProps'));
-    if (!propKey) continue;
-    const found = findThread(node[propKey], 0, new Set());
-    if (found) thread = { start: found.isStart === true, end: found.isEnd === true };
+    const props = reactPropsOf(node);
+    if (props === undefined) continue;
+    const found = findThread(props, 0, new Set());
+    if (found) {
+      thread = { start: found.isStart === true, end: found.isEnd === true };
+      anchor = node; anchorProps = props;
+    }
   }
-  threadCache.set(post, { ownId, thread });
+  if (!thread) { anchor = post; anchorProps = reactPropsOf(post); }
+  threadCache.set(post, { ownId, anchor, props: anchorProps, thread });
   return thread;
 }
 
@@ -1126,7 +1140,7 @@ export function initMasonry({ read, write, permalink }) {
         ...(thread ? { thread:true } : {}),
         ...(thread?.start ? { threadStart:true } : {}), ...(thread?.end ? { threadEnd:true } : {}) };
       return { child, item, id, post:!!post, postCount:posts.length, fullRow, promoted, skip:skipped,
-        quotes, author, repliesToHandle, threadStart:!!thread?.start, threadEnd:!!thread?.end };
+        quotes, author, repliesToHandle, thread:!!thread, threadStart:!!thread?.start, threadEnd:!!thread?.end };
     });
     let rendered = bridge?.rendered;
     const committedOffsets = new Map();
@@ -1203,6 +1217,7 @@ export function initMasonry({ read, write, permalink }) {
       if (cell.quotes) link.quotes = cell.quotes;
       if (cell.author) link.author = cell.author;
       if (cell.repliesToHandle) link.repliesToHandle = cell.repliesToHandle;
+      if (cell.thread) link.thread = true;
       if (cell.threadStart) link.threadStart = true;
       if (cell.threadEnd) link.threadEnd = true;
       if (Object.keys(link).length) linkByKey.set(cell.item.key, link);

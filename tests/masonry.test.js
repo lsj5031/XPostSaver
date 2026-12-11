@@ -339,6 +339,11 @@ describe('quote grouping', () => {
       entry:{ conversationPosition:{ isStart:true, isEnd:false, position:'descendant' } } } } } } };
     expect(conversationThread(start, '111')).toEqual({ start:true, end:false });
     expect(conversationThread(doc.getElementById('plain'), '222')).toBeNull();
+    // Segment flags change when a reply arrives; a re-render replaces the
+    // props object, which must invalidate the cached flags.
+    start['__reactProps$test'] = { children:{ props:{ children:{ props:{
+      entry:{ conversationPosition:{ isStart:false, isEnd:true, position:'descendant' } } } } } } };
+    expect(conversationThread(start, '111')).toEqual({ start:false, end:true });
   });
   it('reads thread flags from native entries', () => {
     const entry = masonryEntry({ id:'2', conversationPosition:{ isStart:false, isEnd:true, position:'descendant' } });
