@@ -326,6 +326,26 @@ check('a reply packs with the post it replies to', () => {
   return show(layout);
 });
 
+check('a reply thread segment packs as one unit', () => {
+  const state = masonry.createMasonryLayout();
+  const items = [
+    { key: 'post:1', height: 100, thread: true, threadStart: true },
+    { key: 'post:2', height: 250, thread: true },
+    { key: 'post:3', height: 80, thread: true, threadEnd: true },
+    { key: 'post:4', height: 90 },
+  ];
+  for (const item of items) state.measure(item.key, item.height, WIDTH, false, COLUMNS);
+  state.update(items, WIDTH, COLUMNS);
+  const layout = state.update(items, WIDTH, COLUMNS);
+  assert(layout.columns[0] === layout.columns[1] && layout.columns[1] === layout.columns[2],
+    `thread segment split across columns ${layout.columns}`);
+  assert(layout.positions[2].top === layout.positions[1].top + 250 + GAP,
+    `thread members are not stacked: ${JSON.stringify(layout.positions)}`);
+  const holes = detectGaps(layout, GAP + 1);
+  assert(holes.length === 0, `thread segment left a hole: ${JSON.stringify(holes)}`);
+  return show(layout);
+});
+
 check('cell identity survives the round that produced it', () => {
   assert(typeof masonry.createCellIdentities === 'function',
     'createCellIdentities is missing — each round mints a fresh Symbol for unmatched cells');

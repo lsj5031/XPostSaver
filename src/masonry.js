@@ -153,6 +153,58 @@ export function replyParentHandle(post, ownId) {
   return handle;
 }
 
+// Timeline threads carry their segment shape on the entry in the cell's
+// React props: conversationPosition {isStart, isEnd, position}. A reply
+// segment (parent first, replies after, leaf last) is contiguous in list
+// order, so consecutive segment members pack as one unit — the same
+// grouping as quotes, driven by segment adjacency instead of a parent id
+// (the props dump from a live timeline shows no parent id, only the
+// segment flags). Cached per post element, keyed by the post's own id.
+/** @type {WeakMap<Element, {ownId: string, thread: {start: boolean, end: boolean} | null}>} */
+const threadCache = new WeakMap();
+
+/** @param {Element} post @param {string} ownId */
+export function conversationThread(post, ownId) {
+  if (!post || typeof post.querySelectorAll !== 'function' || !ownId) return null;
+  const known = threadCache.get(post);
+  if (known && known.ownId === ownId) return known.thread;
+  /** @param {unknown} value @param {number} depth @param {Set<object>} seen */
+  const findThread = (value, depth, seen) => {
+    if (!value || typeof value !== 'object' || depth > 7 || seen.has(value)) return null;
+    seen.add(value);
+    const candidate = /** @type {{conversationPosition?: unknown}} */ (value).conversationPosition;
+    if (candidate && typeof candidate === 'object' &&
+        ('isStart' in candidate || 'isEnd' in candidate || 'position' in candidate)) {
+      return /** @type {{isStart?: unknown, isEnd?: unknown}} */ (candidate);
+    }
+    if (Array.isArray(value)) {
+      for (const child of value) {
+        const hit = findThread(child, depth + 1, seen);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    for (const key of ['children', 'props', 'entry', 'content']) {
+      const hit = findThread(/** @type {Record<string, unknown>} */ (value)[key], depth + 1, seen);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  let thread = null;
+  /** @type {Element | null} */
+  let node = post;
+  for (let depth = 0; node && depth < 4 && !thread; node = node.parentElement, depth++) {
+    let keys = [];
+    try { keys = Object.keys(node); } catch { keys = []; }
+    const propKey = keys.find((key) => key.startsWith('__reactProps'));
+    if (!propKey) continue;
+    const found = findThread(node[propKey], 0, new Set());
+    if (found) thread = { start: found.isStart === true, end: found.isEnd === true };
+  }
+  threadCache.set(post, { ownId, thread });
+  return thread;
+}
+
 // X renders the inline "Who to follow" module as a run of timeline cells: a
 // labelled heading, the suggested-account rows, then a "Show more" footer. The
 // sidebar copy is already hidden with the sidebar column, so only the module
@@ -496,6 +548,23 @@ export function createMasonryLayout() {
       for (const members of byConversation.values()) {
         for (let k = 1; k < members.length; k++) link(members[0], members[k]);
       }
+      // Thread segments from conversationPosition: a start member, the
+      // members after it, and the end member are consecutive in list order
+      // (verified on live DOM props). Link each consecutive pair; a segment
+      // cut by the loaded window still groups its visible remainder. Any
+      // post without thread flags (or a full row) closes the segment.
+      let threadSegment = [];
+      const flushThread = () => {
+        for (let k = 1; k < threadSegment.length; k++) link(threadSegment[k - 1], threadSegment[k]);
+        threadSegment = [];
+      };
+      items.forEach((item, i) => {
+        if (fullRows.has(i) || !item.thread) { flushThread(); return; }
+        if (item.threadStart || !threadSegment.length) { flushThread(); threadSegment = [i]; }
+        else threadSegment.push(i);
+        if (item.threadEnd) flushThread();
+      });
+      flushThread();
       /** @type {number[][]} */
       const groups = [], groupedSeen = new Set();
       for (const start of linked.keys()) {
@@ -601,10 +670,15 @@ export function masonryEntry(entry) {
     digits(entry?.conversationIdStr) ?? digits(item?.conversation_id_str) ??
     digits(item?.legacy?.conversation_id_str) ?? digits(entry?.legacy?.conversation_id_str) ??
     digits(entry?.tweet?.conversation_id_str);
+  const thread = entry?.conversationPosition ?? item?.conversationPosition;
+  const threadStart = thread && typeof thread === 'object' && thread.isStart === true;
+  const threadEnd = thread && typeof thread === 'object' && thread.isEnd === true;
   return { key:post ? `post:${post}` : `entry:${id}`, post, entry,
     height:Number.isFinite(entry.height) && entry.height > 0 ? entry.height : 320,
     ...(repliesTo && repliesTo !== post ? { repliesTo } : {}),
-    ...(conversation ? { conversation } : {}) };
+    ...(conversation ? { conversation } : {}),
+    ...(thread && typeof thread === 'object' ? { thread:true } : {}),
+    ...(threadStart ? { threadStart:true } : {}), ...(threadEnd ? { threadEnd:true } : {}) };
 }
 
 export function matchMasonryCells(cells, items, rendered) {
@@ -839,7 +913,7 @@ export function initMasonry({ read, write, permalink }) {
     bridgeReason = !scroller ? 'waiting for native scroller' : !fetch ?
       'waiting for native pagination callback' : 'unsupported: native scroll method missing';
     if (!scroller || !fetch || typeof scroller._handleScroll !== 'function') return null;
-    /** @typedef {{key:string|symbol, post?:string, entry:unknown, height:number, repliesTo?:string, conversation?:string, quotes?:string, author?:string, repliesToHandle?:string}} WindowItem */
+    /** @typedef {{key:string|symbol, post?:string, entry:unknown, height:number, repliesTo?:string, conversation?:string, quotes?:string, author?:string, repliesToHandle?:string, thread?:boolean, threadStart?:boolean, threadEnd?:boolean}} WindowItem */
     const state = { scroller, fetch, originals: new Map(),
       items:/** @type {WindowItem[]} */ ([]), rendered:/** @type {WindowItem[]} */ ([]), geometry:{ positions:[], heights:[] },
       start:0, width:0, geometryDirty:true };
@@ -1046,10 +1120,13 @@ export function initMasonry({ read, write, permalink }) {
       const quotes = post && id ? quotedStatusId(post, id, permalink) : null;
       const author = post && id ? postAuthorHandle(post, id) : null;
       const repliesToHandle = post && id ? replyParentHandle(post, id) : null;
+      const thread = post && id ? conversationThread(post, id) : null;
       const item = { key, fullRow, promoted, skip:skipped, ...(quotes ? { quotes } : {}),
-        ...(author ? { author } : {}), ...(repliesToHandle ? { repliesToHandle } : {}) };
+        ...(author ? { author } : {}), ...(repliesToHandle ? { repliesToHandle } : {}),
+        ...(thread ? { thread:true } : {}),
+        ...(thread?.start ? { threadStart:true } : {}), ...(thread?.end ? { threadEnd:true } : {}) };
       return { child, item, id, post:!!post, postCount:posts.length, fullRow, promoted, skip:skipped,
-        quotes, author, repliesToHandle };
+        quotes, author, repliesToHandle, threadStart:!!thread?.start, threadEnd:!!thread?.end };
     });
     let rendered = bridge?.rendered;
     const committedOffsets = new Map();
@@ -1126,6 +1203,8 @@ export function initMasonry({ read, write, permalink }) {
       if (cell.quotes) link.quotes = cell.quotes;
       if (cell.author) link.author = cell.author;
       if (cell.repliesToHandle) link.repliesToHandle = cell.repliesToHandle;
+      if (cell.threadStart) link.threadStart = true;
+      if (cell.threadEnd) link.threadEnd = true;
       if (Object.keys(link).length) linkByKey.set(cell.item.key, link);
     }
     if (linkByKey.size) {

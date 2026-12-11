@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { composeCells, createCellIdentities, createMasonryLayout, isComposeCell, inlineComposerSection, isPromotedCell, isSuggestionCell, masonryColumnCount, masonryEntry, matchMasonryCells, masonryPositions, masonryWindow, outerPosts, postAuthorHandle, quotedStatusId, replyParentHandle, suggestionRun } from '../src/masonry.js';
+import { composeCells, conversationThread, createCellIdentities, createMasonryLayout, isComposeCell, inlineComposerSection, isPromotedCell, isSuggestionCell, masonryColumnCount, masonryEntry, matchMasonryCells, masonryPositions, masonryWindow, outerPosts, postAuthorHandle, quotedStatusId, replyParentHandle, suggestionRun } from '../src/masonry.js';
 
 describe('standalone masonry', () => {
   it('keeps the Auto width thresholds and caps only when a limit is selected', () => {
@@ -330,6 +330,35 @@ describe('quote grouping', () => {
     const layout = state.update(items, 652);
     expect(layout.columns).toEqual([0, 1, 0, 0]);
     expect(layout.positions[3].top).toBe(layout.positions[2].top + 250 + 12);
+  });
+  it('reads the thread segment flags from the cell react props', () => {
+    const dom = new JSDOM('<article id="start"></article><article id="plain"></article>');
+    const doc = dom.window.document;
+    const start = doc.getElementById('start');
+    start['__reactProps$test'] = { children:{ props:{ children:{ props:{
+      entry:{ conversationPosition:{ isStart:true, isEnd:false, position:'descendant' } } } } } } };
+    expect(conversationThread(start, '111')).toEqual({ start:true, end:false });
+    expect(conversationThread(doc.getElementById('plain'), '222')).toBeNull();
+  });
+  it('reads thread flags from native entries', () => {
+    const entry = masonryEntry({ id:'2', conversationPosition:{ isStart:false, isEnd:true, position:'descendant' } });
+    expect(entry).toMatchObject({ key:'post:2', thread:true, threadEnd:true });
+    expect(entry.threadStart).toBeUndefined();
+  });
+  it('keeps a whole reply thread segment together through the layout', () => {
+    const state = createMasonryLayout();
+    const items = [
+      { key:'post:1', height:100, thread:true, threadStart:true },
+      { key:'post:2', height:250, thread:true },
+      { key:'post:3', height:80, thread:true, threadEnd:true },
+      { key:'post:4', height:90 },
+    ];
+    for (const item of items) state.measure(item.key, item.height, 652, false);
+    state.update(items, 652);
+    const layout = state.update(items, 652);
+    expect(layout.columns).toEqual([0, 0, 0, 1]);
+    expect(layout.positions[1].top).toBe(112);
+    expect(layout.positions[2].top).toBe(374);
   });
   it('packs normally when the quoted post is not loaded', () => {
     const state = createMasonryLayout();
