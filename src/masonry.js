@@ -102,6 +102,57 @@ export function quotedStatusId(post, ownId, permalink) {
   return quotedId;
 }
 
+// A reply embeds no parent card in the feed, but it names its parent: a
+// "Replying to @handle" link in the card, and bridge entries may carry the
+// parent status id / conversation id directly (see masonryEntry). Either
+// signal links a reply to its parent so the layout keeps the pair together
+// instead of packing the reply into a distant column. Both helpers cache per
+// post element, keyed by the post's own id, like quotedStatusId above.
+const RESERVED_HANDLES = new Set(['i', 'home', 'explore', 'status', 'notifications', 'messages',
+  'settings', 'search', 'compose', 'bookmarks', 'premium', 'grok', 'intent', 'share', 'login',
+  'signup', 'about', 'help', 'tos', 'privacy']);
+const handleOf = (href) => {
+  const match = /^\/([A-Za-z0-9_]+)\/?$/.exec(href ?? '');
+  return match && !RESERVED_HANDLES.has(match[1].toLowerCase()) ? match[1].toLowerCase() : null;
+};
+/** @type {WeakMap<Element, {ownId: string, handle: string | null}>} */
+const authorCache = new WeakMap();
+
+/** @param {Element} post @param {string} ownId */
+export function postAuthorHandle(post, ownId) {
+  if (!post || typeof post.querySelectorAll !== 'function' || !ownId) return null;
+  const known = authorCache.get(post);
+  if (known && known.ownId === ownId) return known.handle;
+  let handle = null;
+  for (const link of post.querySelectorAll('[data-testid="User-Name"] a[href^="/"]')) {
+    handle = handleOf(link.getAttribute('href'));
+    if (handle) break;
+  }
+  authorCache.set(post, { ownId, handle });
+  return handle;
+}
+
+const REPLY_CONTEXT = /replying to|respondiendo a|em resposta a|en réponse à|antwort an|正在回复|回复给|回覆/i;
+/** @type {WeakMap<Element, {ownId: string, handle: string | null}>} */
+const replyCache = new WeakMap();
+
+/** @param {Element} post @param {string} ownId */
+export function replyParentHandle(post, ownId) {
+  if (!post || typeof post.querySelectorAll !== 'function' || !ownId) return null;
+  const known = replyCache.get(post);
+  if (known && known.ownId === ownId) return known.handle;
+  let handle = null;
+  for (const link of post.querySelectorAll('a[href^="/"]')) {
+    if (link.closest?.('[data-testid="User-Name"]')) continue;
+    const candidate = handleOf(link.getAttribute('href'));
+    if (!candidate) continue;
+    const context = (link.parentElement?.textContent ?? '').toLowerCase();
+    if (context.includes('@' + candidate) && REPLY_CONTEXT.test(context)) { handle = candidate; break; }
+  }
+  replyCache.set(post, { ownId, handle });
+  return handle;
+}
+
 // X renders the inline "Who to follow" module as a run of timeline cells: a
 // labelled heading, the suggested-account rows, then a "Show more" footer. The
 // sidebar copy is already hidden with the sidebar column, so only the module
@@ -416,6 +467,35 @@ export function createMasonryLayout() {
         const j = indexByPostId.get(String(item.quotes));
         if (j !== undefined && j !== i && !fullRows.has(j)) link(i, j);
       });
+      // Replies keep with their parent the same way: by parent status id or
+      // conversation id from the native entry, or by the "Replying to"
+      // handle matched to the nearest preceding post by that author.
+      const indexByAuthor = new Map();
+      items.forEach((item, i) => {
+        if (fullRows.has(i) || !item.author) return;
+        const list = indexByAuthor.get(item.author) ?? [];
+        list.push(i); indexByAuthor.set(item.author, list);
+      });
+      items.forEach((item, i) => {
+        if (fullRows.has(i)) return;
+        const parent = item.repliesTo ? indexByPostId.get(String(item.repliesTo)) : undefined;
+        if (parent !== undefined && parent !== i && !fullRows.has(parent)) { link(i, parent); return; }
+        if (!item.repliesToHandle) return;
+        const candidates = (indexByAuthor.get(item.repliesToHandle) ?? [])
+          .filter((j) => j !== i && !fullRows.has(j));
+        const before = candidates.filter((j) => j < i).at(-1);
+        const fallback = before ?? candidates[0];
+        if (fallback !== undefined) link(i, fallback);
+      });
+      const byConversation = new Map();
+      items.forEach((item, i) => {
+        if (fullRows.has(i) || !item.conversation) return;
+        const list = byConversation.get(String(item.conversation)) ?? [];
+        list.push(i); byConversation.set(String(item.conversation), list);
+      });
+      for (const members of byConversation.values()) {
+        for (let k = 1; k < members.length; k++) link(members[0], members[k]);
+      }
       /** @type {number[][]} */
       const groups = [], groupedSeen = new Set();
       for (const start of linked.keys()) {
@@ -508,8 +588,23 @@ export function masonryEntry(entry) {
   const posts = new Set(ids.map((id) => /^(?:tweet-|post-)?(\d+)$/.exec(String(id))?.[1]).filter(Boolean));
   if (posts.size > 1) return null;
   const post = [...posts][0];
+  // Reply linkage when the native entry carries it (legacy tweet fields under
+  // several known shapes). Only links the layout grouping; absence just
+  // packs the post normally.
+  const digits = (value) => (typeof value === 'string' || typeof value === 'number') &&
+    /^\d+$/.test(String(value)) ? String(value) : null;
+  const repliesTo = digits(entry?.inReplyToStatusId) ?? digits(entry?.in_reply_to_status_id_str) ??
+    digits(entry?.inReplyTo) ?? digits(item?.inReplyToStatusId) ??
+    digits(item?.in_reply_to_status_id_str) ?? digits(item?.legacy?.in_reply_to_status_id_str) ??
+    digits(entry?.legacy?.in_reply_to_status_id_str) ?? digits(entry?.tweet?.in_reply_to_status_id_str);
+  const conversation = digits(entry?.conversationId) ?? digits(entry?.conversation_id_str) ??
+    digits(entry?.conversationIdStr) ?? digits(item?.conversation_id_str) ??
+    digits(item?.legacy?.conversation_id_str) ?? digits(entry?.legacy?.conversation_id_str) ??
+    digits(entry?.tweet?.conversation_id_str);
   return { key:post ? `post:${post}` : `entry:${id}`, post, entry,
-    height:Number.isFinite(entry.height) && entry.height > 0 ? entry.height : 320 };
+    height:Number.isFinite(entry.height) && entry.height > 0 ? entry.height : 320,
+    ...(repliesTo && repliesTo !== post ? { repliesTo } : {}),
+    ...(conversation ? { conversation } : {}) };
 }
 
 export function matchMasonryCells(cells, items, rendered) {
@@ -744,7 +839,7 @@ export function initMasonry({ read, write, permalink }) {
     bridgeReason = !scroller ? 'waiting for native scroller' : !fetch ?
       'waiting for native pagination callback' : 'unsupported: native scroll method missing';
     if (!scroller || !fetch || typeof scroller._handleScroll !== 'function') return null;
-    /** @typedef {{key:string|symbol, post?:string, entry:unknown, height:number}} WindowItem */
+    /** @typedef {{key:string|symbol, post?:string, entry:unknown, height:number, repliesTo?:string, conversation?:string, quotes?:string, author?:string, repliesToHandle?:string}} WindowItem */
     const state = { scroller, fetch, originals: new Map(),
       items:/** @type {WindowItem[]} */ ([]), rendered:/** @type {WindowItem[]} */ ([]), geometry:{ positions:[], heights:[] },
       start:0, width:0, geometryDirty:true };
@@ -949,8 +1044,12 @@ export function initMasonry({ read, write, permalink }) {
       const key = id ? `post:${id}` : url || cellIds.keyFor(/** @type {Element} */ (child), '');
       if (knownKey && knownKey !== key && knownKey.startsWith('cell:')) keyAliases.push([knownKey, key]);
       const quotes = post && id ? quotedStatusId(post, id, permalink) : null;
-      const item = { key, fullRow, promoted, skip:skipped, ...(quotes ? { quotes } : {}) };
-      return { child, item, id, post:!!post, postCount:posts.length, fullRow, promoted, skip:skipped, quotes };
+      const author = post && id ? postAuthorHandle(post, id) : null;
+      const repliesToHandle = post && id ? replyParentHandle(post, id) : null;
+      const item = { key, fullRow, promoted, skip:skipped, ...(quotes ? { quotes } : {}),
+        ...(author ? { author } : {}), ...(repliesToHandle ? { repliesToHandle } : {}) };
+      return { child, item, id, post:!!post, postCount:posts.length, fullRow, promoted, skip:skipped,
+        quotes, author, repliesToHandle };
     });
     let rendered = bridge?.rendered;
     const committedOffsets = new Map();
@@ -1017,12 +1116,20 @@ export function initMasonry({ read, write, permalink }) {
     const nativeKeys = new Set(bridge?.items.map((item) => item.key));
     let items = bridge ? [...bridge.items, ...cells.filter((cell) => !nativeKeys.has(cell.item?.key)).map((cell) => cell.item)] :
       cells.map((cell) => cell.item);
-    // Native bridge items carry no quote metadata: borrow it from the
-    // matched DOM cells so loaded-but-unmounted partners still group.
-    const quotesByKey = new Map();
-    for (const cell of cells) if (cell.quotes && cell.item?.key) quotesByKey.set(cell.item.key, cell.quotes);
-    if (quotesByKey.size) {
-      items = items.map((item) => item && quotesByKey.has(item.key) ? { ...item, quotes:quotesByKey.get(item.key) } : item);
+    // Native bridge items carry no DOM-derived link metadata: borrow the
+    // quote/author/reply links from the matched DOM cells so
+    // loaded-but-unmounted partners still group.
+    const linkByKey = new Map();
+    for (const cell of cells) {
+      if (!cell.item?.key) continue;
+      const link = {};
+      if (cell.quotes) link.quotes = cell.quotes;
+      if (cell.author) link.author = cell.author;
+      if (cell.repliesToHandle) link.repliesToHandle = cell.repliesToHandle;
+      if (Object.keys(link).length) linkByKey.set(cell.item.key, link);
+    }
+    if (linkByKey.size) {
+      items = items.map((item) => item && linkByKey.has(item.key) ? { ...item, ...linkByKey.get(item.key) } : item);
     }
     const renderer = placement;
     window.clearTimeout(retryTimer); retryTimer = 0;

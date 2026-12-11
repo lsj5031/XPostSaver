@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { composeCells, createCellIdentities, createMasonryLayout, isComposeCell, inlineComposerSection, isPromotedCell, isSuggestionCell, masonryColumnCount, masonryEntry, matchMasonryCells, masonryPositions, masonryWindow, outerPosts, quotedStatusId, suggestionRun } from '../src/masonry.js';
+import { composeCells, createCellIdentities, createMasonryLayout, isComposeCell, inlineComposerSection, isPromotedCell, isSuggestionCell, masonryColumnCount, masonryEntry, matchMasonryCells, masonryPositions, masonryWindow, outerPosts, postAuthorHandle, quotedStatusId, replyParentHandle, suggestionRun } from '../src/masonry.js';
 
 describe('standalone masonry', () => {
   it('keeps the Auto width thresholds and caps only when a limit is selected', () => {
@@ -288,6 +288,48 @@ describe('quote grouping', () => {
     const layout = state.update(items, 652);
     expect(layout.columns).toEqual([0, 1, 1, 0]);
     expect(layout.positions[2].top).toBe(layout.positions[1].top + 250 + 12);
+  });
+  it('reads the author handle and reply parent from a reply card', () => {
+    const dom = new JSDOM(`<article id="r"><div><span>Replying to </span><a href="/thesammykins">@thesammykins</a></div>
+      <div data-testid="User-Name"><span>Quinn Slack</span><a href="/sqs">@sqs</a></div>
+      <a href="/sqs/status/555"><time></time></a></article>`);
+    const post = dom.window.document.getElementById('r');
+    expect(postAuthorHandle(post, '555')).toBe('sqs');
+    expect(replyParentHandle(post, '555')).toBe('thesammykins');
+  });
+  it('reads reply and conversation linkage from native entries', () => {
+    expect(masonryEntry({ id:'2', in_reply_to_status_id_str:'1', conversation_id_str:'1' }))
+      .toMatchObject({ key:'post:2', repliesTo:'1', conversation:'1' });
+    expect(masonryEntry({ id:'2', in_reply_to_status_id_str:'nope' }).repliesTo).toBeUndefined();
+    expect(masonryEntry({ id:'2', inReplyToStatusId:'2' }).repliesTo).toBeUndefined();
+  });
+  it('keeps a reply with its parent through the layout', () => {
+    const state = createMasonryLayout();
+    const items = [
+      { key:'post:1', height:100, author:'thesammykins' },
+      { key:'post:9', height:300 },
+      { key:'post:2', height:250, repliesToHandle:'thesammykins' },
+      { key:'post:4', height:90 },
+    ];
+    for (const item of items) state.measure(item.key, item.height, 652, false);
+    state.update(items, 652);
+    const layout = state.update(items, 652);
+    expect(layout.columns).toEqual([0, 1, 0, 1]);
+    expect(layout.positions[2].top).toBe(layout.positions[0].top + 100 + 12);
+  });
+  it('keeps a whole conversation together through the layout', () => {
+    const state = createMasonryLayout();
+    const items = [
+      { key:'post:1', height:100, conversation:'9' },
+      { key:'post:9', height:300 },
+      { key:'post:2', height:250, conversation:'9' },
+      { key:'post:3', height:80, conversation:'9' },
+    ];
+    for (const item of items) state.measure(item.key, item.height, 652, false);
+    state.update(items, 652);
+    const layout = state.update(items, 652);
+    expect(layout.columns).toEqual([0, 1, 0, 0]);
+    expect(layout.positions[3].top).toBe(layout.positions[2].top + 250 + 12);
   });
   it('packs normally when the quoted post is not loaded', () => {
     const state = createMasonryLayout();

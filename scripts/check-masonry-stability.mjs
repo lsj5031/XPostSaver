@@ -307,6 +307,25 @@ check('a quoting post and the post it quotes pack as one unit', () => {
   return show(layout);
 });
 
+check('a reply packs with the post it replies to', () => {
+  const state = masonry.createMasonryLayout();
+  const items = [
+    { key: 'post:1', height: 100, author: 'thesammykins' },
+    { key: 'post:9', height: 300 },
+    { key: 'post:2', height: 250, repliesToHandle: 'thesammykins' },
+  ];
+  for (const item of items) state.measure(item.key, item.height, WIDTH, false, COLUMNS);
+  state.update(items, WIDTH, COLUMNS);
+  const layout = state.update(items, WIDTH, COLUMNS);
+  assert(layout.columns[0] === layout.columns[2],
+    `reply split from its parent across columns ${layout.columns}`);
+  assert(layout.positions[2].top === layout.positions[0].top + 100 + GAP,
+    `reply is not directly below its parent: ${JSON.stringify(layout.positions)}`);
+  const holes = detectGaps(layout, GAP + 1);
+  assert(holes.length === 0, `reply unit left a hole: ${JSON.stringify(holes)}`);
+  return show(layout);
+});
+
 check('cell identity survives the round that produced it', () => {
   assert(typeof masonry.createCellIdentities === 'function',
     'createCellIdentities is missing — each round mints a fresh Symbol for unmatched cells');
