@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.16
+
+- Keep a reply with the post it replies to in the masonry layout —
+  including whole reply threads when consecutive posts carry a
+  conversation segment — instead of packing the reply into a distant
+  column.
+
 ## 0.6.15
 
 - Pack a quoting post and the post it quotes as one unit in a single
