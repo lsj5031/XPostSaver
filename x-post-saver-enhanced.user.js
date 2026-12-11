@@ -1626,9 +1626,13 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     const known = authorCache.get(post);
     if (known && known.ownId === ownId) return known.handle;
     let handle = null;
-    for (const link of post.querySelectorAll('[data-testid="User-Name"] a[href^="/"]')) {
-      handle = handleOf(link.getAttribute("href"));
-      if (handle) break;
+    const first = post.querySelector('[data-testid="User-Name"] a[href^="/"]');
+    if (first) handle = handleOf(first.getAttribute("href"));
+    if (!handle) {
+      for (const link of post.querySelectorAll('[data-testid="User-Name"] a[href^="/"]')) {
+        handle = handleOf(link.getAttribute("href"));
+        if (handle) break;
+      }
     }
     authorCache.set(post, { ownId, handle });
     return handle;
@@ -1641,11 +1645,16 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     const known = replyCache.get(post);
     if (known && known.ownId === ownId) return known.handle;
     let handle = null;
+    const contextByParent = /* @__PURE__ */ new Map();
     for (const link of post.querySelectorAll('a[href^="/"]')) {
       if (link.closest?.('[data-testid="User-Name"]')) continue;
       const candidate = handleOf(link.getAttribute("href"));
       if (!candidate) continue;
-      const context = (link.parentElement?.textContent ?? "").toLowerCase();
+      const parent = link.parentElement;
+      if (!contextByParent.has(parent)) {
+        contextByParent.set(parent, (parent?.textContent ?? "").toLowerCase());
+      }
+      const context = contextByParent.get(parent) ?? "";
       if (context.includes("@" + candidate) && REPLY_CONTEXT.test(context)) {
         handle = candidate;
         break;
@@ -1759,10 +1768,25 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
   __name(isSuggestionRow, "isSuggestionRow");
   function suggestionRun(cells) {
     const hidden = /* @__PURE__ */ new Set();
-    const row = /* @__PURE__ */ __name((cell) => !cell.post && isSuggestionRow(cell.node), "row");
-    const inert = /* @__PURE__ */ __name((cell) => !cell.post && !isSuggestionRow(cell.node) && isSuggestionInert(cell.node), "inert");
+    const classified = /* @__PURE__ */ new Map();
+    const classify = /* @__PURE__ */ __name((node) => {
+      let entry = classified.get(node);
+      if (!entry) {
+        entry = {};
+        classified.set(node, entry);
+      }
+      return entry;
+    }, "classify");
+    const suggestionOf = /* @__PURE__ */ __name((node) => classify(node).suggestion ??= isSuggestionCell(node), "suggestionOf");
+    const rowOf = /* @__PURE__ */ __name((node) => classify(node).row ??= isSuggestionRow(node), "rowOf");
+    const inertOf = /* @__PURE__ */ __name((node) => {
+      const entry = classify(node);
+      return entry.inert ??= !rowOf(node) && isSuggestionInert(node);
+    }, "inertOf");
+    const row = /* @__PURE__ */ __name((cell) => !cell.post && rowOf(cell.node), "row");
+    const inert = /* @__PURE__ */ __name((cell) => !cell.post && inertOf(cell.node), "inert");
     cells.forEach((cell, i) => {
-      if (cell.post || !isSuggestionCell(cell.node)) return;
+      if (cell.post || !suggestionOf(cell.node)) return;
       hidden.add(cell.node);
       for (let j = i + 1; j < cells.length; j++) {
         if (cells[j].post) break;
@@ -1780,7 +1804,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       group = [];
     }, "flush");
     for (const cell of cells) {
-      if (cell.post || isSuggestionCell(cell.node)) flush();
+      if (cell.post || suggestionOf(cell.node)) flush();
       else if (row(cell) || inert(cell)) group.push(cell);
       else flush();
     }
@@ -2177,6 +2201,9 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     const cellIds = createCellIdentities();
     let activeRoute = "";
     let hiddenComposer = null;
+    let cachedPrimary = null;
+    let cachedSection = null;
+    let cachedBox = null;
     let rejected = /* @__PURE__ */ new WeakMap();
     let status = "waiting for feed";
     let retryContainer = null, retryCount = 0, retryTimer = 0;
@@ -2235,8 +2262,18 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     }
     __name(pageCopy, "pageCopy");
     function syncComposer(container) {
-      const primary = document.querySelector('[data-testid="primaryColumn"]');
-      const section = primary ? inlineComposerSection(primary, container) : null;
+      if (!cachedPrimary?.isConnected) {
+        cachedPrimary = document.querySelector('[data-testid="primaryColumn"]');
+      }
+      const primary = cachedPrimary;
+      let section = null;
+      if (cachedSection && cachedBox?.isConnected && cachedSection.contains(cachedBox) && !cachedSection.querySelector("article") && !(container && cachedSection.contains(container))) {
+        section = cachedSection;
+      } else {
+        section = primary ? inlineComposerSection(primary, container) : null;
+        cachedSection = section;
+        cachedBox = section ? section.matches?.(COMPOSE_BOX) ? section : section.querySelector(COMPOSE_BOX) : null;
+      }
       if (hiddenComposer && hiddenComposer !== section) clearComposer();
       if (!section || section === primary) return;
       const hide = !isComposeWriting(section);
@@ -2247,6 +2284,8 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     function clearComposer() {
       hiddenComposer?.classList.remove("xps-masonry-composer-skip");
       hiddenComposer = null;
+      cachedSection = null;
+      cachedBox = null;
     }
     __name(clearComposer, "clearComposer");
     function release() {
@@ -2551,7 +2590,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         node: child,
         post: (postsOf.get(child) ?? []).length > 0
       })));
-      for (const child of composeCells(children)) skip.add(child);
+      for (const child of composeCells(children.filter((child2) => !(postsOf.get(child2) ?? []).length))) skip.add(child);
       syncComposer(container);
       const domCells = children.map((child) => {
         const posts = postsOf.get(child) ?? [];
@@ -3878,8 +3917,13 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     return false;
   }
   __name(isInsideInlineQuote, "isInsideInlineQuote");
+  var ownPermalinkCache = /* @__PURE__ */ new WeakMap();
   function getTweetPermalink(tweetElement, { ownOnly = false } = {}) {
     const containerArticle = tweetElement instanceof Element && tweetElement.matches("article") ? tweetElement : null;
+    if (ownOnly && containerArticle) {
+      const hit = ownPermalinkCache.get(tweetElement);
+      if (hit && hit.anchor.isConnected && hit.anchor.getAttribute?.("href") === hit.href && hit.anchor.closest?.("article") === tweetElement) return hit.url;
+    }
     function isOwnPermalink(link) {
       if (!link || isInsideEmbeddedTweet(link) || isInsideInlineQuote(link, tweetElement) || link.closest('[data-testid="card.wrapper"], [data-testid="tweetText"]')) return false;
       try {
@@ -3903,7 +3947,12 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
       try {
         const abs = new URL(href, "https://x.com").toString();
         const canonical = canonicalizeStatusUrl(abs);
-        if (canonical) return canonical;
+        if (canonical) {
+          if (ownOnly && containerArticle && link) {
+            ownPermalinkCache.set(tweetElement, { anchor: link, href: link.getAttribute?.("href") ?? href, url: canonical });
+          }
+          return canonical;
+        }
       } catch {
       }
     }
@@ -3928,7 +3977,14 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     if (candidates.length === 0) return null;
     if (ownOnly) {
       const urls = new Set(candidates.map((candidate) => candidate.url));
-      return urls.size === 1 ? candidates[0].url : null;
+      if (urls.size !== 1) return null;
+      if (containerArticle) {
+        ownPermalinkCache.set(
+          tweetElement,
+          { anchor: candidates[0].link, href: candidates[0].link.getAttribute?.("href") ?? null, url: candidates[0].url }
+        );
+      }
+      return candidates[0].url;
     }
     if (containerArticle) {
       const preferred = candidates.find((c) => !c.link.closest(quoteContainerSelector));
