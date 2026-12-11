@@ -1656,10 +1656,18 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
   }
   __name(replyParentHandle, "replyParentHandle");
   var threadCache = /* @__PURE__ */ new WeakMap();
+  var reactPropsOf = /* @__PURE__ */ __name((node) => {
+    try {
+      const key = Object.keys(node).find((name) => name.startsWith("__reactProps"));
+      return key ? node[key] : void 0;
+    } catch {
+      return void 0;
+    }
+  }, "reactPropsOf");
   function conversationThread(post, ownId) {
     if (!post || typeof post.querySelectorAll !== "function" || !ownId) return null;
     const known = threadCache.get(post);
-    if (known && known.ownId === ownId) return known.thread;
+    if (known && known.ownId === ownId && reactPropsOf(known.anchor) === known.props) return known.thread;
     const findThread = /* @__PURE__ */ __name((value, depth, seen) => {
       if (!value || typeof value !== "object" || depth > 7 || seen.has(value)) return null;
       seen.add(value);
@@ -1693,19 +1701,23 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
     }, "findThread");
     let thread = null;
     let node = post;
+    let anchor = post;
+    let anchorProps;
     for (let depth = 0; node && depth < 4 && !thread; node = node.parentElement, depth++) {
-      let keys = [];
-      try {
-        keys = Object.keys(node);
-      } catch {
-        keys = [];
+      const props = reactPropsOf(node);
+      if (props === void 0) continue;
+      const found = findThread(props, 0, /* @__PURE__ */ new Set());
+      if (found) {
+        thread = { start: found.isStart === true, end: found.isEnd === true };
+        anchor = node;
+        anchorProps = props;
       }
-      const propKey = keys.find((key) => key.startsWith("__reactProps"));
-      if (!propKey) continue;
-      const found = findThread(node[propKey], 0, /* @__PURE__ */ new Set());
-      if (found) thread = { start: found.isStart === true, end: found.isEnd === true };
     }
-    threadCache.set(post, { ownId, thread });
+    if (!thread) {
+      anchor = post;
+      anchorProps = reactPropsOf(post);
+    }
+    threadCache.set(post, { ownId, anchor, props: anchorProps, thread });
     return thread;
   }
   __name(conversationThread, "conversationThread");
@@ -2593,6 +2605,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
           quotes,
           author,
           repliesToHandle,
+          thread: !!thread,
           threadStart: !!thread?.start,
           threadEnd: !!thread?.end
         };
@@ -2655,6 +2668,7 @@ html.xps-masonry-nav header[role="banner"].xps-nav-header:not(.xps-nav-open) {
         if (cell.quotes) link.quotes = cell.quotes;
         if (cell.author) link.author = cell.author;
         if (cell.repliesToHandle) link.repliesToHandle = cell.repliesToHandle;
+        if (cell.thread) link.thread = true;
         if (cell.threadStart) link.threadStart = true;
         if (cell.threadEnd) link.threadEnd = true;
         if (Object.keys(link).length) linkByKey.set(cell.item.key, link);
