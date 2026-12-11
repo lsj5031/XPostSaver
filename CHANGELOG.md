@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.17
+
+- Speed up masonry passes on busy timelines by cutting repeated DOM
+  scans: composer detection, module classification, author/reply lookups
+  and permalink resolution now reuse per-pass and per-post results
+  instead of rescanning every card.
+
 ## 0.6.16
 
 - Keep a reply with the post it replies to in the masonry layout —

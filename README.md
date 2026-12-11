@@ -3,7 +3,7 @@
 Save X posts in your browser, export them as JSONL or a list of URLs, and browse
 supported timelines in a responsive masonry layout.
 
-**[Install XPostSaver 0.6.16](https://raw.githubusercontent.com/lsj5031/XPostSaver/master/x-post-saver-enhanced.user.js)** · [Changelog](CHANGELOG.md)
+**[Install XPostSaver 0.6.17](https://raw.githubusercontent.com/lsj5031/XPostSaver/master/x-post-saver-enhanced.user.js)** · [Changelog](CHANGELOG.md)
 
 ## Quick start
 
