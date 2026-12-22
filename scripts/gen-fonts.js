@@ -18,9 +18,15 @@
 // The repo publishes the full face library on jsDelivr / GitHub Pages; we
 // keep the two exact woff2 files the user asked for under assets/fonts-src/
 // and subset them to the UI's ASCII character set to keep the userscript
-// small. x.com's CSP is `font-src 'self' https://*.twimg.com data:;`, so the
-// built userscript must load the font as an inline data: URI rather than a
-// remote URL (a remote @font-face is blocked, a CSS <link> is not).
+// small.
+//
+// x.com's signed-in CSP `font-src` allows only 'self' and https://*.twimg.com
+// (the anonymous homepage response also carries data:, which is why the
+// embedded data: URI looks allowed but gets blocked now and then), and it
+// never allows jsDelivr or GitHub Pages. So each face lists local() first —
+// an installed Ioskeley Mono is not fetched and so is not subject to CSP —
+// and keeps the data: URI as the fallback. `--no-fonts` drops the @font-face
+// blocks altogether (system monospace only, and no pyftsubset needed).
 
 import { buildSync } from 'esbuild';
 import { readFileSync, writeFileSync, existsSync, cpSync, rmSync, mkdtempSync, mkdirSync } from 'fs';
@@ -72,8 +78,29 @@ function subsetToDataUri(weight) {
   }
 }
 
-const regular = subsetToDataUri('Regular');
-const bold = subsetToDataUri('Bold');
+const noFonts = process.argv.includes('--no-fonts');
+const fonts = noFonts
+  ? null
+  : { regular: subsetToDataUri('Regular'), bold: subsetToDataUri('Bold') };
+
+const fontFaceCss = fonts
+  ? `@font-face {
+  font-family: 'Ioskeley Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: local('Ioskeley Mono'), local('IoskeleyMono-Regular'),
+       url('data:font/woff2;base64,${fonts.regular}') format('woff2');
+}
+@font-face {
+  font-family: 'Ioskeley Mono';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: local('Ioskeley Mono'), local('IoskeleyMono-Bold'),
+       url('data:font/woff2;base64,${fonts.bold}') format('woff2');
+}`
+  : '/* Built with --no-fonts: no @font-face, system monospace only. */';
 
 const css = `/*
   Ioskeley Mono — Iosevka configured to mimic Berkeley Mono.
@@ -83,23 +110,11 @@ const css = `/*
   Subset to the UI character set by scripts/gen-fonts.js. Hosted at
   https://ahatem.github.io/IoskeleyMono/fonts/ and
   https://cdn.jsdelivr.net/gh/ahatem/IoskeleyMono@main/site/fonts/
-  (full faces); x.com's CSP allows data: URIs but not those hosts, so the
-  built userscript embeds them.
+  (full faces); x.com's CSP blocks those hosts and may block data: URIs, so
+  each face tries a locally installed copy first and falls back to the
+  embedded subset.
 */
-@font-face {
-  font-family: 'Ioskeley Mono';
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url('data:font/woff2;base64,${regular}') format('woff2');
-}
-@font-face {
-  font-family: 'Ioskeley Mono';
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url('data:font/woff2;base64,${bold}') format('woff2');
-}
+${fontFaceCss}
 
 button.xps-save-btn, button.xps-fact-btn {
   appearance: none;
@@ -196,7 +211,8 @@ const result = buildSync({
 });
 
 const code = result.outputFiles[0].text;
-const output = header + '\n' + code;
+const notice = readFileSync(join(root, 'THIRD_PARTY_NOTICES.md'), 'utf8');
+const output = header + '\n/*\n' + notice + '\n*/\n' + code;
 
 if (process.argv.includes('--check')) {
   const existing = readFileSync(join(root, 'x-post-saver-enhanced.user.js'), 'utf8');
