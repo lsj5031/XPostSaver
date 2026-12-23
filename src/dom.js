@@ -87,17 +87,58 @@ export function getMutationArticle(node) {
 }
 
 /**
- * Remove buttons left in a replaced action bar while preserving buttons in
- * nested quoted articles.
+ * X's action group is a flex row whose native children grow to share the row
+ * width. Appending our pills to that group makes them flex items too: they
+ * steal width from reply/repost/like, move every native icon, and make the row
+ * taller. Keep our controls in a separate container directly after the group so
+ * X's own row keeps its native size, order and spacing.
  *
  * @param {Element} tweetElement
  * @param {Element} actionBar
  */
-export function removeStaleSaveButtons(tweetElement, actionBar) {
+export function ensureActionControls(tweetElement, actionBar) {
+  const parent = actionBar.parentElement;
+  if (!parent || !tweetElement.matches('article')) return null;
+
+  for (const container of tweetElement.querySelectorAll('.xps-actions')) {
+    if (container.closest('article') !== tweetElement) continue;
+    if (container.previousElementSibling === actionBar) return container;
+  }
+
+  const container = document.createElement('div');
+  container.className = 'xps-actions';
+  actionBar.insertAdjacentElement('afterend', container);
+  return container;
+}
+
+/**
+ * Remove buttons left in a replaced action bar while preserving buttons in
+ * nested quoted articles.
+ *
+ * @param {Element} tweetElement
+ * @param {Element} container
+ */
+export function removeStaleSaveButtons(tweetElement, container) {
   if (!tweetElement.matches('article')) return;
 
   for (const button of tweetElement.querySelectorAll('button.xps-save-btn')) {
     if (button.closest('article') !== tweetElement) continue;
-    if (!actionBar.contains(button)) button.remove();
+    if (!container.contains(button)) button.remove();
+  }
+}
+
+/**
+ * Drop empty control containers left behind when X replaces an action bar.
+ *
+ * @param {Element} tweetElement
+ * @param {Element} activeContainer
+ */
+export function removeStaleActionControls(tweetElement, activeContainer) {
+  if (!tweetElement.matches('article')) return;
+
+  for (const container of tweetElement.querySelectorAll('.xps-actions')) {
+    if (container.closest('article') !== tweetElement) continue;
+    if (container === activeContainer) continue;
+    if (!container.querySelector('button.xps-save-btn, button.xps-fact-btn')) container.remove();
   }
 }

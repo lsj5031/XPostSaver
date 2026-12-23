@@ -25,10 +25,12 @@ import { createFactChecker } from './fact-check.js';
 import { clampPanelPosition, parsePanelPosition } from './panel-position.js';
 import {
   ARTICLE_READ_VIEW_SELECTOR,
+  ensureActionControls,
   findActionBar,
   getMutationArticle,
   isArticleReadView,
   isInsideEmbeddedTweet,
+  removeStaleActionControls,
   removeStaleSaveButtons,
 } from './dom.js';
 // UI CSS (incl. the embedded Ioskeley Mono @font-face faces). Loaded as text
@@ -1814,8 +1816,11 @@ function ensureSaveButton(tweetElement) {
   const actionBar = findActionBar(tweetElement);
   if (!actionBar) return;
 
+  const controls = ensureActionControls(tweetElement, actionBar);
+  if (!controls) return;
+
   /** @type {HTMLButtonElement|null} */
-  let button = /** @type {HTMLButtonElement|null} */ (actionBar.querySelector('button.xps-save-btn'));
+  let button = /** @type {HTMLButtonElement|null} */ (controls.querySelector('button.xps-save-btn'));
   if (!button) {
     button = document.createElement('button');
     button.type = 'button';
@@ -1827,12 +1832,13 @@ function ensureSaveButton(tweetElement) {
     label.textContent = 'Save';
 
     button.appendChild(label);
-    actionBar.appendChild(button);
+    controls.appendChild(button);
   }
 
   setSaveButtonState(button, { saved: isSaved(url), url });
-  removeStaleSaveButtons(tweetElement, actionBar);
-  factChecker.ensureButton(tweetElement, actionBar);
+  removeStaleSaveButtons(tweetElement, controls);
+  factChecker.ensureButton(tweetElement, actionBar, controls);
+  removeStaleActionControls(tweetElement, controls);
 }
 
 function ensureSaveButtonsForTweet(tweetElement) {
@@ -1918,7 +1924,7 @@ function init() {
   const observer = new MutationObserver((mutations) => {
     for (const mutation of mutations) {
       if (mutation.target instanceof Element &&
-          mutation.target.closest('.xps-save-btn, .xps-fact-btn')) continue;
+          mutation.target.closest('.xps-save-btn, .xps-fact-btn, .xps-actions')) continue;
       const targetArticle = getMutationArticle(mutation.target);
       if (targetArticle) scheduleScan(targetArticle);
 

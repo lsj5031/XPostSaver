@@ -186,11 +186,11 @@ export function createFactChecker({ storageGet, storageSet, extract, getUrl, han
     }
   }
 
-  function ensureButton(article, actionBar) {
+  function ensureButton(article, actionBar, container = actionBar) {
     for (const stale of article.querySelectorAll('button.xps-fact-btn')) {
-      if (stale.closest('article') === article && !actionBar.contains(stale)) stale.remove();
+      if (stale.closest('article') === article && !container.contains(stale)) stale.remove();
     }
-    const existing = actionBar.querySelector('button.xps-fact-btn');
+    const existing = container.querySelector('button.xps-fact-btn');
     if (existing instanceof HTMLButtonElement) {
       // X recycles article nodes: a previous post's attempt must not disable a new post.
       if (!active) {
@@ -210,7 +210,7 @@ export function createFactChecker({ storageGet, storageSet, extract, getUrl, han
     button.setAttribute('aria-label', '核查当前帖子（自动发送到 Grok Auto）');
     button.setAttribute('aria-keyshortcuts', 'c');
     button.title = '点击后自动将当前帖子的中文核查提示词发送到 Grok Auto (c)';
-    actionBar.append(button);
+    container.append(button);
   }
 
   return { settings, ensureButton };
