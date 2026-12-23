@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.19
+
+- Put **Save** and **核查** in their own `.xps-actions` row after X's action group, so X's native reply/repost/like/Grok/bookmark/share controls keep their widths, order and spacing, and the Grok tooltip stays inside the card.
+- Normalize CSS line endings in the build so the generated userscript is LF on every platform and matches CI.
+
 ## 0.6.18
 
 - Fix masonry suddenly returning to the native single column and staying
