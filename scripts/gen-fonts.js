@@ -28,7 +28,7 @@
 // and keeps the data: URI as the fallback. `--no-fonts` drops the @font-face
 // blocks altogether (system monospace only, and no pyftsubset needed).
 
-import { buildSync } from 'esbuild';
+import { build } from 'esbuild';
 import { readFileSync, writeFileSync, existsSync, cpSync, rmSync, mkdtempSync, mkdirSync } from 'fs';
 import { execFileSync } from 'child_process';
 import { fileURLToPath } from 'url';
@@ -192,13 +192,14 @@ button.xps-fact-btn:disabled { cursor: wait; opacity: 0.65; }
 }
 `;
 
-writeFileSync(join(root, 'src', 'main.css'), css);
+const cssLf = css.replace(/\r\n/g, '\n');
+writeFileSync(join(root, 'src', 'main.css'), cssLf);
 console.log(`Wrote src/main.css (${(css.length / 1024).toFixed(1)} KB)`);
 
 // Copy the UI CSS into the userscript build so esbuild inlines the
 // @font-face data URIs.
 const header = readFileSync(join(root, 'src', 'header.js'), 'utf8');
-const result = buildSync({
+const result = await build({
   entryPoints: [join(root, 'src', 'main.js')],
   outfile: join(root, 'x-post-saver-enhanced.user.js'),
   bundle: true,
@@ -208,11 +209,20 @@ const result = buildSync({
   loader: { '.css': 'text' },
   minify: false,
   keepNames: true,
+  plugins: [{
+    name: 'normalize-css-eol',
+    setup(build) {
+      build.onLoad({ filter: /\.css$/ }, ({ path }) => ({
+        contents: readFileSync(path, 'utf8').replace(/\r\n/g, '\n'),
+        loader: 'text',
+      }));
+    },
+  }],
 });
 
 const code = result.outputFiles[0].text;
 const notice = readFileSync(join(root, 'THIRD_PARTY_NOTICES.md'), 'utf8');
-const output = header + '\n/*\n' + notice + '\n*/\n' + code;
+const output = (header + '\n/*\n' + notice + '\n*/\n' + code).replace(/\r\n/g, '\n');
 
 if (process.argv.includes('--check')) {
   const existing = readFileSync(join(root, 'x-post-saver-enhanced.user.js'), 'utf8');

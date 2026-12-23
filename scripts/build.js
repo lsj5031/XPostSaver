@@ -1,4 +1,4 @@
-import { buildSync } from 'esbuild';
+import { build } from 'esbuild';
 import { readFileSync, writeFileSync, mkdirSync, cpSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
@@ -14,7 +14,7 @@ for (const file of ['IoskeleyMono-Regular.woff2', 'IoskeleyMono-Bold.woff2']) {
 
 const header = readFileSync(join(root, 'src', 'header.js'), 'utf8');
 
-const result = buildSync({
+const result = await build({
   entryPoints: [join(root, 'src', 'main.js')],
   outfile: join(root, 'x-post-saver-enhanced.user.js'),
   bundle: true,
@@ -24,11 +24,20 @@ const result = buildSync({
   loader: { '.css': 'text' },
   minify: false,
   keepNames: true,
+  plugins: [{
+    name: 'normalize-css-eol',
+    setup(build) {
+      build.onLoad({ filter: /\.css$/ }, ({ path }) => ({
+        contents: readFileSync(path, 'utf8').replace(/\r\n/g, '\n'),
+        loader: 'text',
+      }));
+    },
+  }],
 });
 
 const code = result.outputFiles[0].text;
 const notice = readFileSync(join(root, 'THIRD_PARTY_NOTICES.md'), 'utf8');
-const output = header + '\n/*\n' + notice + '\n*/\n' + code;
+const output = (header + '\n/*\n' + notice + '\n*/\n' + code).replace(/\r\n/g, '\n');
 
 if (process.argv.includes('--check')) {
   const existing = readFileSync(join(root, 'x-post-saver-enhanced.user.js'), 'utf8');
